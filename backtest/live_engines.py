@@ -259,6 +259,11 @@ def main() -> int:
                 fp = (now.date(), tuple(len(store.get_day(s, now.date())) for s in E.SYMS), sig_mtime)
                 if fp != last_fp:
                     sheets, takes, lines = run_cycle(store, lo, args.seeds, announced)
+                    last_bar = max((df["ts"].iloc[-1] for df in (store.get_day(x, now.date()) for x in E.SYMS) if not df.empty), default=None)
+                    sheets["Status"] = pd.DataFrame([dict(
+                        updated=f"{datetime.now(TZ):%Y-%m-%d %H:%M:%S}", phase=ph, today=f"{now.date()}", bars_NIFTY=fp[1][0], bars_SENSEX=fp[1][1],
+                        last_bar_close=f"{last_bar + pd.Timedelta(minutes=cfg['data']['interval_minutes']):%H:%M}" if last_bar is not None else "",
+                        broker_signals=int((load_broker_signals().date == f"{now.date()}").sum()), seeds=args.seeds, premiums="modelled (Black-Scholes)")])
                     path = save_results(sheets)
                     log(f"bars {fp[1]} | signals file {'updated' if last_fp and fp[2] != last_fp[2] else 'read'} -> {path.relative_to(HERE.parent)}")
                     for ln in lines:

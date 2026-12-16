@@ -31,5 +31,10 @@ cat > "$PLIST" <<PL
   <key>StandardErrorPath</key><string>$LOGDIR/run_all.err.log</string>
 </dict></plist>
 PL
-launchctl bootstrap "gui/$UID_" "$PLIST"
+# bootout is asynchronous: loading immediately can fail with "Input/output error", so retry briefly
+for i in 1 2 3 4 5; do
+  sleep 2
+  launchctl bootstrap "gui/$UID_" "$PLIST" 2>/dev/null && break
+  [ "$i" = 5 ] && { launchctl bootstrap "gui/$UID_" "$PLIST"; exit 1; }
+done
 echo "installed $LABEL - logs in $LOGDIR"

@@ -5,9 +5,12 @@
   [signals]  live_signals.py            AlphaEdge page in Safari  ->  signals/signals.xlsx
   [engines]  backtest/live_engines.py   Dhan live candles + signals.xlsx -> Own scanner / Broker signals / Decoded replica
                                         -> backtest/live/live_results.xlsx   (new entries are printed as they appear)
+  [dashboard] backtest/dashboard.py     live performance page of all engines -> http://localhost:8765 (this computer only);
+                                        opened in your browser when you start this by hand
 
-If the login agent (install_autostart.sh) is already running the signals reader, it is left alone and not started twice -
-two writers on signals.xlsx would overwrite each other. A process that dies is restarted after a short pause.
+Anything already running (e.g. started by the login agent, install_autostart.sh) is left alone and not started twice - two
+writers on signals.xlsx / live_results.xlsx would overwrite each other. So running this while the agent is up simply opens the
+dashboard. A process that dies is restarted after a short pause.
 Prerequisites: Safari > Settings > Developer > "Allow JavaScript from Apple Events" and the AlphaEdge tab open;
 backtest/.env with DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN (a renewed token is picked up without restarting).
 """
@@ -15,10 +18,12 @@ from __future__ import annotations
 
 import argparse
 import signal
+import socket
 import subprocess
 import sys
 import threading
 import time
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 
@@ -42,6 +47,16 @@ def env_status() -> list[str]:
             k, v = line.split("=", 1)
             from_file[k.strip()] = v.strip().strip("'\"")
     return [f"{k} is empty in backtest/.env" for k in ("DHAN_CLIENT_ID", "DHAN_ACCESS_TOKEN") if not from_file.get(k)]
+
+
+PORT = 8765
+URL = f"http://localhost:{PORT}"
+
+
+def port_in_use(port: int) -> bool:
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", port)) == 0
 
 
 def already_running(script: str) -> bool:
@@ -93,6 +108,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--no-signals", action="store_true", help="don't start the AlphaEdge reader")
     ap.add_argument("--no-engines", action="store_true", help="don't start Dhan + engines")
+    ap.add_argument("--no-dashboard", action="store_true", help="don't start the performance page")
+    ap.add_argument("--no-browser", action="store_true", help="don't open the browser")
     ap.add_argument("--seeds", type=int, default=10, help="Decoded-replica seeds (default 10)")
     ap.add_argument("--interval", type=int, default=60, help="seconds between Dhan polls in market hours (default 60)")
     ap.add_argument("--since", help="first day the engines include (default: today only)")
@@ -105,12 +122,24 @@ def main() -> int:
         else:
             services.append(Service("signals", [PY, "-u", "live_signals.py"], HERE))
     engines = None
-    if not args.no_engines:
+    if not args.no_engines and already_running("live_engines.py"):
+        log("engines already running (login agent?) - not starting a second copy")
+    elif not args.no_engines:
         cmd = [PY, "-u", "live_engines.py", "--seeds", str(args.seeds), "--interval", str(args.interval)]
         cmd += ["--since", args.since] if args.since else []
         engines = Service("engines", cmd, HERE / "backtest")
+    if not args.no_dashboard:
+        if port_in_use(PORT):
+            log(f"dashboard already running at {URL}")
+        else:
+            services.append(Service("dashboard", [PY, "-m", "streamlit", "run", "dashboard.py", "--server.port", str(PORT),
+                                                  "--server.address", "127.0.0.1", "--server.headless", "true",
+                                                  "--browser.gatherUsageStats", "false"], HERE / "backtest"))
+    if sys.stdout.isatty() and not args.no_browser and not args.no_dashboard:       # started by hand, not by the login agent
+        threading.Timer(4 if services else 0, webbrowser.open, [URL]).start()
     if not services and engines is None:
-        log("nothing to start")
+        log(f"everything is already running - live performance: {URL}")
+        time.sleep(1)                                                              # let the browser launch before exiting
         return 0
 
     stop = threading.Event()
