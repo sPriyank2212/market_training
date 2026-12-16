@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install / remove the login agent that keeps signals/signals.xlsx updated from Safari.
+# Install / remove the login agent that runs run_all.py: AlphaEdge reader (signals.xlsx) + Dhan live data + all engines.
 #   ./install_autostart.sh            install and start now
 #   ./install_autostart.sh uninstall  stop and remove
 set -e
@@ -21,14 +21,14 @@ cat > "$PLIST" <<PL
 <plist version="1.0"><dict>
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key><array>
-    <string>$PY</string><string>-u</string><string>$DIR/live_signals.py</string>
+    <string>$PY</string><string>-u</string><string>$DIR/run_all.py</string>
   </array>
   <key>WorkingDirectory</key><string>$DIR</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>30</integer>
-  <key>StandardOutPath</key><string>$LOGDIR/live_signals.log</string>
-  <key>StandardErrorPath</key><string>$LOGDIR/live_signals.err.log</string>
+  <key>StandardOutPath</key><string>$LOGDIR/run_all.log</string>
+  <key>StandardErrorPath</key><string>$LOGDIR/run_all.err.log</string>
 </dict></plist>
 PL
 launchctl bootstrap "gui/$UID_" "$PLIST"

@@ -1,0 +1,148 @@
+"""Start the whole live pipeline with one command and keep it running.
+
+    backtest/.venv/bin/python run_all.py            # Ctrl-C stops everything this script started
+
+  [signals]  live_signals.py            AlphaEdge page in Safari  ->  signals/signals.xlsx
+  [engines]  backtest/live_engines.py   Dhan live candles + signals.xlsx -> Own scanner / Broker signals / Decoded replica
+                                        -> backtest/live/live_results.xlsx   (new entries are printed as they appear)
+
+If the login agent (install_autostart.sh) is already running the signals reader, it is left alone and not started twice -
+two writers on signals.xlsx would overwrite each other. A process that dies is restarted after a short pause.
+Prerequisites: Safari > Settings > Developer > "Allow JavaScript from Apple Events" and the AlphaEdge tab open;
+backtest/.env with DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN (a renewed token is picked up without restarting).
+"""
+from __future__ import annotations
+
+import argparse
+import signal
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+VENV_PY = HERE / "backtest" / ".venv" / "bin" / "python"
+PY = str(VENV_PY if VENV_PY.exists() else sys.executable)
+
+
+def log(msg: str) -> None:
+    print(f"[{datetime.now():%H:%M:%S}] [run_all] {msg}", flush=True)
+
+
+def env_status() -> list[str]:
+    """Problems with backtest/.env (never prints the values)."""
+    env = HERE / "backtest" / ".env"
+    if not env.exists():
+        return ["backtest/.env is missing"]
+    from_file = {}
+    for line in env.read_text().splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            k, v = line.split("=", 1)
+            from_file[k.strip()] = v.strip().strip("'\"")
+    return [f"{k} is empty in backtest/.env" for k in ("DHAN_CLIENT_ID", "DHAN_ACCESS_TOKEN") if not from_file.get(k)]
+
+
+def already_running(script: str) -> bool:
+    return subprocess.run(["pgrep", "-f", script], capture_output=True).returncode == 0
+
+
+class Service:
+    """A child process: output is prefixed with its name, and it is restarted if it exits."""
+
+    def __init__(self, name: str, cmd: list[str], cwd: Path):
+        self.name, self.cmd, self.cwd = name, cmd, cwd
+        self.proc: subprocess.Popen | None = None
+        self.started = 0.0
+        self.failures = 0
+
+    def start(self) -> None:
+        self.proc = subprocess.Popen(self.cmd, cwd=self.cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     text=True, bufsize=1)
+        self.started = time.time()
+        threading.Thread(target=self._pump, args=(self.proc,), daemon=True).start()
+        log(f"started {self.name} (pid {self.proc.pid})")
+
+    def _pump(self, proc: subprocess.Popen) -> None:
+        for line in proc.stdout:
+            print(f"[{self.name}] {line.rstrip()}", flush=True)
+
+    def check(self, stop: threading.Event) -> None:
+        if self.proc is None or self.proc.poll() is None:
+            return
+        # ran for a while -> a fresh problem; died straight away -> back off harder each time
+        self.failures = 0 if time.time() - self.started > 120 else self.failures + 1
+        wait = min(10 * 2 ** (self.failures - 1), 120) if self.failures else 10
+        log(f"{self.name} exited with code {self.proc.returncode}; restarting in {wait}s")
+        if stop.wait(wait):                       # Ctrl-C during the pause: don't restart
+            return
+        self.start()
+
+    def stop(self) -> None:
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+            log(f"stopped {self.name}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--no-signals", action="store_true", help="don't start the AlphaEdge reader")
+    ap.add_argument("--no-engines", action="store_true", help="don't start Dhan + engines")
+    ap.add_argument("--seeds", type=int, default=10, help="Decoded-replica seeds (default 10)")
+    ap.add_argument("--interval", type=int, default=60, help="seconds between Dhan polls in market hours (default 60)")
+    ap.add_argument("--since", help="first day the engines include (default: today only)")
+    args = ap.parse_args()
+
+    services: list[Service] = []
+    if not args.no_signals:
+        if already_running("live_signals.py"):
+            log("signals reader already running (login agent?) - not starting a second copy")
+        else:
+            services.append(Service("signals", [PY, "-u", "live_signals.py"], HERE))
+    engines = None
+    if not args.no_engines:
+        cmd = [PY, "-u", "live_engines.py", "--seeds", str(args.seeds), "--interval", str(args.interval)]
+        cmd += ["--since", args.since] if args.since else []
+        engines = Service("engines", cmd, HERE / "backtest")
+    if not services and engines is None:
+        log("nothing to start")
+        return 0
+
+    stop = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+    for s in services:
+        s.start()
+    log("running - Ctrl-C to stop")
+    last_env_check, warned = 0.0, None
+    try:
+        while not stop.is_set():
+            if engines is not None and engines.proc is None and time.time() - last_env_check > 30:
+                last_env_check = time.time()
+                problems = env_status()
+                if problems:                      # keep the signals reader going; retry until the keys are fixed
+                    if problems != warned:
+                        log("engines not started yet: " + "; ".join(problems) + " (checking again every 30s)")
+                    warned = problems
+                else:
+                    engines.start()
+                    services.append(engines)
+            for s in services:
+                if stop.is_set():
+                    break
+                s.check(stop)
+            stop.wait(2)
+    finally:
+        log("shutting down")
+        for s in services:
+            s.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

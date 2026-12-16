@@ -1,0 +1,87 @@
+"""The three engines, shared by the Streamlit app (app.py) and the live runner (live_engines.py).
+
+  Own scanner     - 5-min bursts found in the candles, through the eight-check gate
+  Broker signals  - AlphaEdge signals (date, time, index, side) replayed through the gate
+  Decoded replica - random signal times (pattern from the broker signals) + EMA-trend direction; many seeds
+Moved out of app.py unchanged, except for the optional `until` cut-off used when the day is still in progress.
+"""
+from __future__ import annotations
+
+import os
+from datetime import date
+
+import numpy as np
+import pandas as pd
+
+os.environ.setdefault("BACKTEST_VERSION", "v4")
+import backtest as B
+from candles import CandleStore
+
+SYMS = ("NIFTY", "SENSEX")
+SIG_COLS = ["date", "time", "index", "side"]
+
+
+def summarize(rows: list[dict]) -> tuple[float, int, float, pd.DataFrame]:
+    df = pd.DataFrame(rows)
+    if df.empty or "pnl" not in df:
+        return 0.0, 0, 0.0, df
+    t = df[df.verdict == "TAKE"]
+    p = pd.to_numeric(t.pnl)
+    return float(p.sum()), len(t), float((p > 0).mean()) if len(t) else 0.0, df
+
+
+def replica_signals(seed: int, days: list[str], candles: dict, real: pd.DataFrame, until: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Decoded replica (engine_decode/FINDINGS.md s.4): times from the real time-of-day pattern (other days; falls back to a morning-weighted
+    default), count per index-day = real count (or a default), direction = sign(last completed 5-min close - EMA4 of 5-min closes)."""
+    rng, out = np.random.default_rng(seed), []
+    default_n = {"NIFTY": 20, "SENSEX": 8}
+    mins = lambda t: int(t[:2]) * 60 + int(t[3:5])
+    for sym in SYMS:
+        c = candles[sym].assign(dt=lambda x: pd.to_datetime(x.ts))
+        for d in days:
+            day = c[c.dt.dt.strftime("%Y-%m-%d") == d].reset_index(drop=True)
+            if day.empty:
+                continue
+            r = real[(real["index"] == sym)] if len(real) else real
+            n = int((r.date == d).sum()) if len(r) else 0
+            n = n or default_n[sym]
+            pool = r[r.date != d].time.map(mins).values if len(r) else np.array([])
+            cap = mins(until.strftime('%H:%M')) if until is not None and d == f"{until:%Y-%m-%d}" else 15 * 60 + 14
+            pool = pool[pool <= cap]                                   # (live) only times that have already happened
+            if cap < 9 * 60 + 20:
+                continue
+            ms = rng.choice(pool, n) + rng.integers(-3, 4, n) if len(pool) else (9 * 60 + 20 + rng.triangular(0, 0, max(cap - 9 * 60 - 20, 1), n)).astype(int)
+            ema = day.close.ewm(span=4, adjust=False).mean()
+            for m in ms:
+                m = int(min(max(m, 9 * 60 + 20), cap))
+                done = day.index[day.dt.dt.hour * 60 + day.dt.dt.minute + 5 <= m]       # bars fully closed by minute m
+                j = done[-1] if len(done) else 0
+                out.append((d, f"{m // 60:02d}:{m % 60:02d}", sym, "CE" if day.close[j] >= ema[j] else "PE"))
+    return pd.DataFrame(out, columns=SIG_COLS)
+
+
+def run_engine(name: str, store: CandleStore, lo: date, hi: date, candles: dict, real: pd.DataFrame, seeds: int,
+               until: pd.Timestamp | None = None):
+    cfg = store.cfg
+    if name == "Own scanner":
+        cfg["run"]["scanner"] = "own"
+        return [("", summarize(B.run_range(cfg, store, lo, hi, True)), summarize(B.run_range(cfg, store, lo, hi, False)))]
+    cfg["run"]["scanner"] = "engine_gate"
+
+    def replay(sigs):
+        cfg["_engine_signals"] = sigs.assign(side=sigs.side.map(lambda x: 1 if x == "CE" else -1))
+        return summarize(B.run_range(cfg, store, lo, hi, True)), summarize(B.run_range(cfg, store, lo, hi, False))
+
+    if name == "Broker signals":
+        if len(real) and until is not None:                       # (live) a signal can't be later than 'now'
+            real = real[(real.date < f"{until:%Y-%m-%d}") | ((real.date == f"{until:%Y-%m-%d}") & (real.time <= f"{until:%H:%M}"))]
+        if real.empty:
+            raise ValueError("the workbook's Signals sheet is empty")
+        g, r = replay(real)
+        return [("", g, r)]
+    days = sorted({d.strftime("%Y-%m-%d") for d in pd.to_datetime(candles["NIFTY"]["ts"])})
+    out = []
+    for s in range(seeds):
+        g, r = replay(replica_signals(s, days, candles, real, until))
+        out.append((f"seed {s}", g, r))
+    return out

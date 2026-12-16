@@ -15,3 +15,4 @@ _Ss.zip
 signals/logs/
 signals/*.backup-*.xlsx
 signals/.*.tmp.xlsx
+backtest/live/
