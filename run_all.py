@@ -17,6 +17,7 @@ backtest/.env with DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN (a renewed token is pick
 from __future__ import annotations
 
 import argparse
+import os
 import signal
 import socket
 import subprocess
@@ -26,6 +27,7 @@ import time
 import webbrowser
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
 VENV_PY = HERE / "backtest" / ".venv" / "bin" / "python"
@@ -61,6 +63,34 @@ def port_in_use(port: int) -> bool:
 
 def already_running(script: str) -> bool:
     return subprocess.run(["pgrep", "-f", script], capture_output=True).returncode == 0
+
+
+class KeepAwake:
+    """Stops the Mac from idle-sleeping during market hours (09:00-15:45 IST, Mon-Fri): a sleeping Mac freezes every process here
+    and the live data stops. Uses macOS `caffeinate -i`, tied to this process so it can never outlive it. The display may still
+    sleep, and closing a laptop lid still sleeps the Mac."""
+
+    def __init__(self) -> None:
+        self.proc: subprocess.Popen | None = None
+
+    @staticmethod
+    def wanted() -> bool:
+        now = datetime.now(ZoneInfo("Asia/Kolkata"))
+        return now.weekday() < 5 and (9, 0) <= (now.hour, now.minute) < (15, 45)
+
+    def update(self) -> None:
+        want = self.wanted()
+        if want and self.proc is None:
+            self.proc = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+            log("market hours: keeping the Mac awake")
+        elif not want and self.proc is not None:
+            self.stop()
+            log("market closed: Mac may sleep again")
+
+    def stop(self) -> None:
+        if self.proc is not None:
+            self.proc.terminate()
+            self.proc = None
 
 
 class Service:
@@ -110,6 +140,7 @@ def main() -> int:
     ap.add_argument("--no-engines", action="store_true", help="don't start Dhan + engines")
     ap.add_argument("--no-dashboard", action="store_true", help="don't start the performance page")
     ap.add_argument("--no-browser", action="store_true", help="don't open the browser")
+    ap.add_argument("--no-keep-awake", action="store_true", help="let the Mac sleep during market hours")
     ap.add_argument("--seeds", type=int, default=10, help="Decoded-replica seeds (default 10)")
     ap.add_argument("--interval", type=int, default=60, help="seconds between Dhan polls in market hours (default 60)")
     ap.add_argument("--since", help="first day the engines include (default: today only)")
@@ -149,8 +180,11 @@ def main() -> int:
         s.start()
     log("running - Ctrl-C to stop")
     last_env_check, warned = 0.0, None
+    keep = KeepAwake()
     try:
         while not stop.is_set():
+            if not args.no_keep_awake:
+                keep.update()
             if engines is not None and engines.proc is None and time.time() - last_env_check > 30:
                 last_env_check = time.time()
                 problems = env_status()
@@ -168,6 +202,7 @@ def main() -> int:
             stop.wait(2)
     finally:
         log("shutting down")
+        keep.stop()
         for s in services:
             s.stop()
     return 0

@@ -108,25 +108,37 @@ def body() -> None:
             w.metric("Win rate", "-" if np.isnan(s["win"]) else f"{s['win']:.0%}")
             st.caption(f"Closed {money(s['closed_pnl'])} · open (marked to last bar) {money(s['open_pnl'])}")
 
-    # ---- equity curves
+    # ---- equity curves: every engine, even one with no trades yet (flat at 0)
     series = {e: curve(led(e)) for e in ("Own scanner", "Broker signals")}
-    series = {k: v for k, v in series.items() if v is not None}
-    if series:
-        st.subheader("Cumulative P&L by entry time")
-        idx = sorted(set().union(*[s.index for s in series.values()]))
-        st.line_chart(pd.DataFrame({k: v.reindex(idx).ffill().fillna(0.0) for k, v in series.items()}, index=idx))
+    rep = sheets.get(f"Decoded replica {kind} curve")
+    if rep is not None and len(rep):
+        rep = rep[rep["ts"].astype(str).str[:10] == day] if day != "All days" else rep
+        if len(rep):
+            series["Decoded replica (mean of seeds)"] = pd.Series(rep["mean"].to_numpy(), index=pd.to_datetime(rep["ts"]))
+    idx = sorted(set().union(*[s_.index for s_ in series.values() if s_ is not None]))
+    if idx:
+        st.subheader("Cumulative P&L by entry time - all engines")
+        st.line_chart(pd.DataFrame({k: (v.reindex(idx).ffill().fillna(0.0) if v is not None else 0.0) for k, v in series.items()}, index=idx))
+        if any(v is None for v in series.values()):
+            st.caption("An engine drawn flat at 0 has not entered any trade " + ("(the gate rejected its signals). " if gated else "yet. ")
+                       + "Decoded replica is simulated, so it appears as the mean over its seeds.")
 
-    # ---- trades
+    # ---- trades from every engine in one table
     st.subheader("Trades")
-    pick = st.selectbox("Engine", ["Own scanner", "Broker signals"], label_visibility="collapsed")
     only_take = st.checkbox("Entered trades only", value=True)
-    d = led(pick)
-    if d is None or d.empty:
+    parts = []
+    for e in ("Own scanner", "Broker signals"):
+        d = led(e)
+        if d is not None and not d.empty:
+            parts.append(d[[c for c in COLS if c in d]].assign(engine=e))
+    if not parts:
         st.caption("no signals yet")
     else:
-        d = d[[c for c in COLS if c in d]]
+        d = pd.concat(parts)
         d = d[d.verdict == "TAKE"] if only_take and "verdict" in d else d
-        st.dataframe(d.sort_values(["date", "time"], ascending=False).style.apply(
+        picked = st.multiselect("Engines", sorted(d.engine.unique()), default=sorted(d.engine.unique()), label_visibility="collapsed")
+        d = d[d.engine.isin(picked)].sort_values(["date", "time"], ascending=False).reset_index(drop=True)
+        st.dataframe(d[["engine"] + [c for c in COLS if c in d]].style.apply(
             lambda r: ["background-color: #fff4d6" if str(r.get("exit_reason")) == "OPEN" else "" for _ in r], axis=1),
             hide_index=True, width="stretch")
     st.caption("Option prices are modelled (Black-Scholes), no slippage or brokerage; OPEN = SL/targets not reached yet. "

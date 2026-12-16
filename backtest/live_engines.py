@@ -155,6 +155,23 @@ def candle_frames(store: LiveStore, lo: date, hi: date) -> dict:
 
 
 # --------------------------------------------------------------------------- one cycle
+def mean_curve(ledgers: list[pd.DataFrame]) -> pd.DataFrame:
+    """Average, over seeds, of the cumulative P&L by entry time (a seed with no trade yet counts as 0)."""
+    cums = []
+    for df in ledgers:
+        if df is None or df.empty or "pnl" not in df:
+            cums.append(pd.Series(dtype=float))
+            continue
+        t = df[df.verdict == "TAKE"].sort_values(["date", "time"])
+        idx = pd.to_datetime(t["date"].astype(str) + " " + t["time"].astype(str))
+        cums.append(pd.Series(pd.to_numeric(t["pnl"], errors="coerce").fillna(0.0).cumsum().to_numpy(), index=idx).groupby(level=0).last())
+    grid = sorted(set().union(*[c.index for c in cums])) if cums else []
+    if not grid:
+        return pd.DataFrame(columns=["ts", "mean"])
+    mean = pd.concat([c.reindex(grid).ffill().fillna(0.0) for c in cums], axis=1).mean(axis=1)
+    return pd.DataFrame({"ts": [f"{x:%Y-%m-%d %H:%M}" for x in grid], "mean": mean.to_numpy()})
+
+
 def _stats(df: pd.DataFrame) -> dict:
     if df is None or df.empty or "verdict" not in df or "pnl" not in df:
         return dict(trades=0, open=0, closed_pnl=0.0, open_pnl=0.0, win=np.nan)
@@ -201,6 +218,8 @@ def run_cycle(store: LiveStore, lo: date, seeds: int, announced: set | None) -> 
             summary.append(dict(engine=f"{name} (mean of {len(res)} seeds)", gated_trades=np.mean([s[0]["trades"] for s in st]),
                                 gated_closed_pnl=gp.mean(), ungated_trades=np.mean([s[1]["trades"] for s in st]), ungated_closed_pnl=rp.mean(),
                                 note=f"ungated min {rp.min():+,.0f} / max {rp.max():+,.0f}; positive in {(rp > 0).mean():.0%} of seeds"))
+            sheets["Decoded replica gated curve"] = mean_curve([g[3] for _, g, _ in res])
+            sheets["Decoded replica ungated curve"] = mean_curve([r[3] for _, _, r in res])
             lines.append(f"  {name:<16} {len(res)} seeds: gated mean {gp.mean():>+9,.0f} | ungated mean {rp.mean():>+9,.0f} "
                          f"(min {rp.min():+,.0f}, max {rp.max():+,.0f}, {(rp > 0).mean():.0%} of seeds > 0)")
     if announced is not None:
