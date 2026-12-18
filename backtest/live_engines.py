@@ -3,7 +3,7 @@
 Every cycle it
   1. pulls today's 5-minute NIFTY/SENSEX candles from Dhan (read-only; the still-forming bar is dropped),
   2. reads the AlphaEdge signals kept up to date by live_signals.py (signals/signals.xlsx),
-  3. re-runs Own scanner, Broker signals, Decoded replica and Two-layer model through the eight-check gate (v4 config),
+  3. re-runs Own scanner, Own scanner v5 and Broker signals through the eight-check gate (v4 config) on REAL Dhan option prices,
   4. writes backtest/live/live_results.xlsx and prints a summary plus any NEW entries.
 It only recomputes when a new bar or a new signal row has arrived. Normally started by ../run_all.py.
 
@@ -11,7 +11,8 @@ It only recomputes when a new bar or a new signal row has arrived. Normally star
     python live_engines.py --once           # a single cycle
     python live_engines.py --since 2026-12-14   # also include earlier days (cached / fetched once)
 
-Option premiums are modelled (Black-Scholes, 13% IV): Dhan's rolling-option history has nothing for a day in progress.
+Option prices are Dhan's real 1-min option bars (live_real.py fetches today's legs fresh each cycle, never cached); a signal with no real
+price is skipped (NOREAL), never modelled.
 Trades whose SL/targets haven't been reached yet are shown as OPEN with a mark-to-market P&L.
 Needs backtest/.env with DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN; a fresh token is picked up without a restart.
 """
@@ -40,8 +41,8 @@ from dhan_client import TokenExpiredError, load_config  # noqa: E402
 TZ = ZoneInfo("Asia/Kolkata")
 SIGNALS_XLSX = HERE.parent / "signals" / "signals.xlsx"
 OUT_DIR = HERE / "live"
-ENGINES = ["Own scanner", "Own scanner v5", "Own scanner v6", "Broker signals", "Decoded replica", "Two-layer model"]
-SEEDED = ("Decoded replica", "Two-layer model")        # simulated signals: a distribution over seeds
+ENGINES = ["Own scanner", "Own scanner v5", "Broker signals"]     # real signals only (Dhan candles / AlphaEdge cards); the simulated-signal engines are research-only
+SEEDED = ()                                                       # (kept for the seeded-engine code paths: Decoded replica, Two-layer model)
 
 
 def log(msg: str) -> None:
@@ -188,7 +189,7 @@ def run_cycle(store: LiveStore, lo: date, seeds: int, announced: set | None) -> 
     """Run every engine on what is known right now. Returns (sheets for the workbook, keys of today's TAKE entries, text lines)."""
     for k in [k for k in store.cfg if k.startswith("_")]:   # per-cycle caches (premium paths etc.) must not outlive the data
         del store.cfg[k]
-    store.cfg["mode"] = "synth"
+    store.cfg["mode"] = "real"
     today = store.today
     candles = candle_frames(store, lo, today)
     if candles["NIFTY"].empty:
@@ -260,6 +261,8 @@ def main() -> int:
     ap.add_argument("--once", action="store_true", help="run one cycle and exit")
     args = ap.parse_args()
 
+    import live_real
+    live_real.install()                       # today's real option legs: fetched fresh, never cached
     cfg = load_config("v4")
     store = LiveStore(cfg)
     last_fp, announced, finalized, last_err = None, None, None, None
@@ -283,7 +286,7 @@ def main() -> int:
                     sheets["Status"] = pd.DataFrame([dict(
                         updated=f"{datetime.now(TZ):%Y-%m-%d %H:%M:%S}", phase=ph, today=f"{now.date()}", bars_NIFTY=fp[1][0], bars_SENSEX=fp[1][1],
                         last_bar_close=f"{last_bar + pd.Timedelta(minutes=cfg['data']['interval_minutes']):%H:%M}" if last_bar is not None else "",
-                        broker_signals=int((load_broker_signals().date == f"{now.date()}").sum()), seeds=args.seeds, premiums="modelled (Black-Scholes)")])
+                        broker_signals=int((load_broker_signals().date == f"{now.date()}").sum()), seeds=args.seeds, premiums="real (Dhan 1-min option bars)")])
                     path = save_results(sheets)
                     log(f"bars {fp[1]} | signals file {'updated' if last_fp and fp[2] != last_fp[2] else 'read'} -> {path.relative_to(HERE.parent)}")
                     for ln in lines:

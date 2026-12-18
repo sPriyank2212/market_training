@@ -116,6 +116,8 @@ def fill_at_next_close(sigs: pd.DataFrame, until: pd.Timestamp | None = None) ->
 def run_engine(name: str, store: CandleStore, lo: date, hi: date, candles: dict, real: pd.DataFrame, seeds: int,
                until: pd.Timestamp | None = None):
     cfg = store.cfg
+    if cfg.get("mode") != "real" and not os.environ.get("ALLOW_MODELLED_PREMIUMS"):
+        cfg["mode"] = "real"                                     # real Dhan option prices only (research comparison: ALLOW_MODELLED_PREMIUMS=1)
     if name == "Own scanner" or name in VARIANTS:
         cfg["run"]["scanner"] = "own"
         if name in VARIANTS:                                     # same config with the variant's overrides; premium paths are shared (same keys)

@@ -18,8 +18,8 @@ from live_engines import _stats  # noqa: E402  (same P&L / open-trade arithmetic
 
 RESULTS = Path(__file__).resolve().parent / "live" / "live_results.xlsx"
 TZ = ZoneInfo("Asia/Kolkata")
-ENGINES = ["Own scanner", "Own scanner v5", "Own scanner v6", "Broker signals", "Decoded replica", "Two-layer model"]
-SEEDED = ("Decoded replica", "Two-layer model")
+ENGINES = ["Own scanner", "Own scanner v5", "Broker signals"]
+SEEDED = ()                                    # simulated-signal engines are research-only
 COLS = ["date", "time", "index", "contract", "side", "entry", "exit", "exit_reason", "pnl", "verdict", "skip_reason"]
 
 st.set_page_config(page_title="Live engines", layout="wide")
@@ -65,7 +65,7 @@ def body() -> None:
     c[1].metric("Last bar closed", stt.get("last_bar_close", "-") or "-")
     c[2].metric("Bars (NIFTY / SENSEX)", f"{stt.get('bars_NIFTY', '-')} / {stt.get('bars_SENSEX', '-')}")
     c[3].metric("AlphaEdge signals today", stt.get("broker_signals", "-"))
-    c[4].metric("Option prices", "modelled")
+    c[4].metric("Option prices", "real (Dhan)")
     in_session = now.weekday() < 5 and (9, 15) <= (now.hour, now.minute) < (15, 35)   # real clock, not the phase saved at the last write
     if age is not None and in_session and stt.get("phase") == "session" and age > 6:
         st.error(f"Results are {age:.0f} min old during market hours - the engines may be stuck (Dhan token expired? Safari closed?). Check signals/logs/run_all.log")
@@ -144,7 +144,7 @@ def body() -> None:
         st.dataframe(d[["engine"] + [c for c in COLS if c in d]].style.apply(
             lambda r: ["background-color: #fff4d6" if str(r.get("exit_reason")) == "OPEN" else "" for _ in r], axis=1),
             hide_index=True, width="stretch")
-    st.caption("Option prices are modelled (Black-Scholes), no slippage or brokerage; OPEN = SL/targets not reached yet. "
+    st.caption("Option prices are Dhan's real 1-min option bars (a signal with no real price is skipped), no slippage or brokerage; OPEN = SL/targets not reached yet. "
                "Gated numbers use the engine's eight-check gate, ungated are every signal. Refreshes every 10 s.")
 
 

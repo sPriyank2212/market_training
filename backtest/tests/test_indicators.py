@@ -78,3 +78,25 @@ def test_rules_are_side_aware_and_nan_fails():
 
 def test_v6_variant_is_registered_and_does_not_touch_base():
     assert E.VARIANTS["Own scanner v6"] is E.V6 and E.V6["gate"]["gap_min"] == 0.20 and E.V6["exits"]["t2_pct"] == 0.35
+
+
+def test_extended_indicators_ranges_and_session_columns():
+    d = bars(("2026-11-13", "2026-11-16", "2026-11-17", "2026-11-18"))
+    f = I.features(d)
+    last = f[f.ts.dt.strftime("%Y-%m-%d") == "2026-11-18"].reset_index(drop=True)
+    assert last.st15.dropna().isin([-1.0, 1.0]).all() and last.adx15.dropna().between(0, 100).all()
+    assert last.stoch15.dropna().between(0, 100).all() and (last.bbw15.dropna() >= 0).all()
+    assert last.or_hi.iloc[:3].isna().all() and last.or_hi.iloc[3:].notna().all()          # opening range known only after 09:30
+    assert abs(last.or_hi.iloc[10] - d.high.iloc[225:228].max()) < 1e-9 and abs(last.or_lo.iloc[10] - d.low.iloc[225:228].min()) < 1e-9
+    prev = d.iloc[150:225]
+    assert abs(last.pdh.iloc[0] - prev.high.max()) < 1e-9 and abs(last.pdl.iloc[0] - prev.low.min()) < 1e-9 and abs(last.pdc.iloc[0] - prev.close.iloc[-1]) < 1e-9
+
+
+def test_relative_volume_excludes_today():
+    d = bars(("2026-11-11", "2026-11-12", "2026-11-13", "2026-11-16", "2026-11-17", "2026-11-18"))
+    base = I.features(d).relvol
+    d2 = d.copy()
+    d2.loc[d2.index[-75:], "volume"] *= 50                          # blow up only today's volume
+    chg = I.features(d2).relvol
+    assert np.allclose(base.iloc[:-75].fillna(-1), chg.iloc[:-75].fillna(-1))      # earlier bars unchanged (no look-ahead)
+    assert (chg.iloc[-75:] > base.iloc[-75:] * 10).all()            # today's own volume never enters its baseline

@@ -17,6 +17,7 @@ the broker engine, so it is not comparable to the research doc's -788.
 """
 from __future__ import annotations
 
+import os
 import sys
 import time as _time
 from dataclasses import replace
@@ -126,7 +127,15 @@ def run_day(cfg: dict, store: CandleStore, day: date, gated: bool = True) -> lis
         cache = cfg.setdefault("_path_cache", {})                 # the sanity / gated / ungated runs share identical premium paths
         key = (sym, day, i, sig.side)
         if key not in cache:
-            cache[key] = P.get_path(feats[sym], i, sig.side, sym, cfg)
+            try:
+                # real mode = Dhan's actual option prices only: no price -> no trade (never the modelled fallback in P.get_path)
+                cache[key] = (P.real_path if cfg["mode"] == "real" else P.get_path)(feats[sym], i, sig.side, sym, cfg)
+            except P.RealPremiumUnavailable:
+                cache[key] = None
+        if cache[key] is None:
+            rows.append(make_row(date=f"{day:%Y-%m-%d}", time=sig.ts.strftime("%H:%M"), index=sym, side="CE" if sig.side > 0 else "PE",
+                                 verdict="SKIP", skip_reason="NOREAL", mode="real"))
+            continue
         contract, path = cache[key]
         prem = float(path["p_close"].iloc[0])
         sig = replace(sig, premium=prem)
@@ -231,6 +240,9 @@ def main() -> int:
         except Exception:
             pass
     cfg = load_config()
+    if cfg.get("mode") != "real" and not os.environ.get("ALLOW_MODELLED_PREMIUMS"):
+        print("NOTE: using REAL Dhan option prices (the config says 'synth'); set ALLOW_MODELLED_PREMIUMS=1 only to compare against the model.")
+        cfg["mode"] = "real"
     store = CandleStore(cfg)
     if cfg.get("validation"):                      # data-validation gate: runs on every run, after fetch, before any backtest
         from validate import validate_days
