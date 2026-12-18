@@ -40,7 +40,7 @@ from dhan_client import TokenExpiredError, load_config  # noqa: E402
 TZ = ZoneInfo("Asia/Kolkata")
 SIGNALS_XLSX = HERE.parent / "signals" / "signals.xlsx"
 OUT_DIR = HERE / "live"
-ENGINES = ["Own scanner", "Broker signals", "Decoded replica", "Two-layer model"]
+ENGINES = ["Own scanner", "Own scanner v5", "Own scanner v6", "Broker signals", "Decoded replica", "Two-layer model"]
 SEEDED = ("Decoded replica", "Two-layer model")        # simulated signals: a distribution over seeds
 
 

@@ -1,9 +1,13 @@
 """The three engines, shared by the Streamlit app (app.py) and the live runner (live_engines.py).
 
   Own scanner     - 5-min bursts found in the candles, through the eight-check gate
+  Own scanner v5  - the same scanner, but no trades on days that open within 0.20% of yesterday's close, and a wider T2 target (0.35)
+  Own scanner v6  - v5 plus multi-timeframe indicator rules from Dhan candles (indicators.py): price above/below VWAP, 15-min MACD and RSI
+                    (not stretched), and a burst of at least 0.65 x ATR(14) of the 5-min bars
   Broker signals  - AlphaEdge signals (date, time, index, side) replayed through the gate
   Decoded replica - random signal times (pattern from the broker signals) + EMA-trend direction; many seeds
-  Two-layer model - expiry-aware daily signal count x per-minute volatility/IV hazard + trend direction; many seeds (two_layer_model.py)
+  Two-layer model - expiry-aware daily signal count x per-minute volatility/IV hazard + trend direction; many seeds (two_layer_model.py);
+                    filled at the next 5-min close (see fill_at_next_close)
 Moved out of app.py unchanged, except for the optional `until` cut-off used when the day is still in progress.
 """
 from __future__ import annotations
@@ -21,6 +25,9 @@ from candles import CandleStore
 
 SYMS = ("NIFTY", "SENSEX")
 SIG_COLS = ["date", "time", "index", "side"]
+V5 = {"gate": {"gap_min": 0.20}, "exits": {"t2_pct": 0.35}}      # chosen on Oct 2025-Aug 2026 only (research notes: Sep-Dec 2026 was the untouched test)
+V6 = {"gate": {"gap_min": 0.20, "v6": {"vwap": True, "macd15": True, "rsi15": [-50, 25], "atr_k": 0.65}}, "exits": {"t2_pct": 0.35}}
+VARIANTS = {"Own scanner v5": V5, "Own scanner v6": V6}
 
 
 def summarize(rows: list[dict]) -> tuple[float, int, float, pd.DataFrame]:
@@ -87,15 +94,32 @@ def two_layer_signals(store: CandleStore, days: list[str], seeds: int, until: pd
         for (sym, d), (F, n) in feats.items():
             cap = now if (now is not None and d == f"{now:%Y-%m-%d}") else None
             rows += model.signals(seed, sym, date.fromisoformat(d), F, n, cap)
-        out.append(pd.DataFrame(rows, columns=SIG_COLS))
+        out.append(fill_at_next_close(pd.DataFrame(rows, columns=SIG_COLS), until))
     return out
+
+
+def fill_at_next_close(sigs: pd.DataFrame, until: pd.Timestamp | None = None) -> pd.DataFrame:
+    """A signal at 10:03 is built from 1-min data up to 10:02, but the replay prices entries off 5-min bars. Priced at the 10:00 close
+    it would buy at a stale price the market has already left (found by test: +137k -> +25k over 6 months). So the fill is the next
+    5-min close (10:05; never later than 15:14), and in a live run a signal whose fill time has not arrived yet is held back."""
+    if sigs.empty:
+        return sigs
+    m = sigs.time.str[:2].astype(int) * 60 + sigs.time.str[3:5].astype(int)
+    f = np.minimum(np.ceil(m / 5).astype(int) * 5, 15 * 60 + 14)
+    out = sigs.assign(time=[f"{x // 60:02d}:{x % 60:02d}" for x in f])
+    if until is not None:
+        now = f"{until:%Y-%m-%d} {until:%H:%M}"
+        out = out[(out.date + " " + out.time) <= now]
+    return out.reset_index(drop=True)
 
 
 def run_engine(name: str, store: CandleStore, lo: date, hi: date, candles: dict, real: pd.DataFrame, seeds: int,
                until: pd.Timestamp | None = None):
     cfg = store.cfg
-    if name == "Own scanner":
+    if name == "Own scanner" or name in VARIANTS:
         cfg["run"]["scanner"] = "own"
+        if name in VARIANTS:                                     # same config with the variant's overrides; premium paths are shared (same keys)
+            cfg = {**cfg, **{k: {**cfg[k], **v} for k, v in VARIANTS[name].items()}}
         return [("", summarize(B.run_range(cfg, store, lo, hi, True)), summarize(B.run_range(cfg, store, lo, hi, False)))]
     cfg["run"]["scanner"] = "engine_gate"
 
@@ -108,7 +132,10 @@ def run_engine(name: str, store: CandleStore, lo: date, hi: date, candles: dict,
             real = real[(real.date < f"{until:%Y-%m-%d}") | ((real.date == f"{until:%Y-%m-%d}") & (real.time <= f"{until:%H:%M}"))]
         if real.empty:
             raise ValueError("the workbook's Signals sheet is empty")
-        g, r = replay(real)
+        filled = fill_at_next_close(real, until)                  # filled at the next 5-min close, like Two-layer (a card's time is when it showed)
+        if filled.empty:
+            raise ValueError("no AlphaEdge signal has been filled yet")
+        g, r = replay(filled)
         return [("", g, r)]
     days = sorted({d.strftime("%Y-%m-%d") for d in pd.to_datetime(candles["NIFTY"]["ts"])})
     out = []

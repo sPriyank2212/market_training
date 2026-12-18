@@ -102,3 +102,15 @@ def test_model_json_is_complete_and_trained_before_the_live_test_days():
     assert s["l2"]["features"] == TL.L2_FEATURES
     assert all(len(s["l2"][k]) == len(TL.L2_FEATURES) for k in ("mean", "scale", "coef"))
     assert s["trained_through"] <= "2026-11-13"                                                   # Dec 16+ are held out
+
+
+def test_fill_is_next_five_minute_close_and_live_holds_back_unfilled():
+    import pandas as pd
+    import engines as E
+    s = pd.DataFrame([("2026-12-18", "10:00", "NIFTY", "CE"), ("2026-12-18", "10:03", "NIFTY", "PE"), ("2026-12-18", "15:12", "SENSEX", "CE")],
+                     columns=E.SIG_COLS)
+    f = E.fill_at_next_close(s)
+    assert list(f.time) == ["10:00", "10:05", "15:14"]            # on a boundary stays; otherwise next close; never past 15:14
+    live = E.fill_at_next_close(s, pd.Timestamp("2026-12-18 10:04"))
+    assert list(live.time) == ["10:00"]                           # the 10:05 fill has not happened yet at 10:04
+    assert E.fill_at_next_close(s.iloc[0:0]).empty

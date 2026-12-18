@@ -25,6 +25,7 @@ from datetime import date, timedelta
 import pandas as pd
 
 import gate as G
+import indicators as IND
 import premium as P
 from candles import IST, CandleStore, compute_features
 from dhan_client import load_config, results_dir
@@ -68,6 +69,25 @@ def engine_candidates(cfg: dict, sym: str, day: date, feat: pd.DataFrame):
     return cands, nobar
 
 
+def opening_gap_pct(cfg: dict, store: CandleStore, sym: str, day: date, lookback_days: int = 10) -> float:
+    """|first open today - last close of the previous trading day| in % of that close. Known at the 09:15 open (no look-ahead).
+    NaN when there is no earlier day within `lookback_days` or no bars yet."""
+    cache = cfg.setdefault("_gap_cache", {})
+    key = (sym, day)
+    if key in cache and cache[key] == cache[key]:                # a NaN is never cached (the day may simply not have started yet)
+        return cache[key]
+    today = store.get_day(sym, day)
+    if today.empty:
+        return float("nan")
+    for n in range(1, lookback_days + 1):
+        prev = store.get_day(sym, day - timedelta(days=n))
+        if not prev.empty:
+            c = float(prev.sort_values("ts")["close"].iloc[-1])
+            cache[key] = abs(float(today.sort_values("ts")["open"].iloc[0]) - c) / c * 100
+            return cache[key]
+    return float("nan")
+
+
 def run_day(cfg: dict, store: CandleStore, day: date, gated: bool = True) -> list[dict]:
     feats, cands, nobar_rows = {}, [], []
     engine = cfg["run"].get("scanner", "own") == "engine_gate"
@@ -82,7 +102,16 @@ def run_day(cfg: dict, store: CandleStore, day: date, gated: bool = True) -> lis
             nobar_rows += [make_row(date=f"{day:%Y-%m-%d}", time=t.strftime("%H:%M"), index=s_, side="CE" if sd > 0 else "PE",
                                     verdict="SKIP", skip_reason="NOBAR", mode=cfg["mode"]) for t, s_, sd in nb]
         else:
+            gap_min = cfg["gate"].get("gap_min", 0)              # optional: no trades on days that open within gap_min % of yesterday's close
+            if gap_min and not opening_gap_pct(cfg, store, sym, day) >= gap_min:        # (NaN -> no trade)
+                continue
+            rules = cfg["gate"].get("v6")                        # optional multi-timeframe indicator rules (indicators.passes)
+            ind = IND.day_features(store, sym, day) if rules else None
             for i, sig in G.candidate_rows(feats[sym], sym, cfg):
+                if rules:
+                    row = ind[ind["ts_close"] == feats[sym]["ts_close"].iloc[i]]
+                    if row.empty or not IND.passes({**row.iloc[0].to_dict(), "m5": sig.m5}, sig.side, rules):
+                        continue
                 cands.append((feats[sym]["ts_close"].iloc[i], sym, i, sig))
     cands.sort(key=lambda c: (c[0], c[1]))
 

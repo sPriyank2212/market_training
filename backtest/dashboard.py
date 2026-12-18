@@ -18,7 +18,7 @@ from live_engines import _stats  # noqa: E402  (same P&L / open-trade arithmetic
 
 RESULTS = Path(__file__).resolve().parent / "live" / "live_results.xlsx"
 TZ = ZoneInfo("Asia/Kolkata")
-ENGINES = ["Own scanner", "Broker signals", "Decoded replica", "Two-layer model"]
+ENGINES = ["Own scanner", "Own scanner v5", "Own scanner v6", "Broker signals", "Decoded replica", "Two-layer model"]
 SEEDED = ("Decoded replica", "Two-layer model")
 COLS = ["date", "time", "index", "contract", "side", "entry", "exit", "exit_reason", "pnl", "verdict", "skip_reason"]
 
@@ -66,7 +66,8 @@ def body() -> None:
     c[2].metric("Bars (NIFTY / SENSEX)", f"{stt.get('bars_NIFTY', '-')} / {stt.get('bars_SENSEX', '-')}")
     c[3].metric("AlphaEdge signals today", stt.get("broker_signals", "-"))
     c[4].metric("Option prices", "modelled")
-    if age is not None and stt.get("phase") == "session" and age > 6:
+    in_session = now.weekday() < 5 and (9, 15) <= (now.hour, now.minute) < (15, 35)   # real clock, not the phase saved at the last write
+    if age is not None and in_session and stt.get("phase") == "session" and age > 6:
         st.error(f"Results are {age:.0f} min old during market hours - the engines may be stuck (Dhan token expired? Safari closed?). Check signals/logs/run_all.log")
 
     # ---- controls
@@ -110,7 +111,7 @@ def body() -> None:
             st.caption(f"Closed {money(s['closed_pnl'])} · open (marked to last bar) {money(s['open_pnl'])}")
 
     # ---- equity curves: every engine, even one with no trades yet (flat at 0)
-    series = {e: curve(led(e)) for e in ("Own scanner", "Broker signals")}
+    series = {e: curve(led(e)) for e in [e for e in ENGINES if e not in SEEDED]}
     for sname in SEEDED:
         rep = sheets.get(f"{sname} {kind} curve")
         if rep is not None and len(rep):
@@ -129,7 +130,7 @@ def body() -> None:
     st.subheader("Trades")
     only_take = st.checkbox("Entered trades only", value=True)
     parts = []
-    for e in ("Own scanner", "Broker signals"):
+    for e in [e for e in ENGINES if e not in SEEDED]:
         d = led(e)
         if d is not None and not d.empty:
             parts.append(d[[c for c in COLS if c in d]].assign(engine=e))
