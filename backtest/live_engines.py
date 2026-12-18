@@ -3,7 +3,7 @@
 Every cycle it
   1. pulls today's 5-minute NIFTY/SENSEX candles from Dhan (read-only; the still-forming bar is dropped),
   2. reads the AlphaEdge signals kept up to date by live_signals.py (signals/signals.xlsx),
-  3. re-runs Own scanner, Broker signals and Decoded replica through the eight-check gate (v4 config),
+  3. re-runs Own scanner, Broker signals, Decoded replica and Two-layer model through the eight-check gate (v4 config),
   4. writes backtest/live/live_results.xlsx and prints a summary plus any NEW entries.
 It only recomputes when a new bar or a new signal row has arrived. Normally started by ../run_all.py.
 
@@ -40,7 +40,8 @@ from dhan_client import TokenExpiredError, load_config  # noqa: E402
 TZ = ZoneInfo("Asia/Kolkata")
 SIGNALS_XLSX = HERE.parent / "signals" / "signals.xlsx"
 OUT_DIR = HERE / "live"
-ENGINES = ["Own scanner", "Broker signals", "Decoded replica"]
+ENGINES = ["Own scanner", "Broker signals", "Decoded replica", "Two-layer model"]
+SEEDED = ("Decoded replica", "Two-layer model")        # simulated signals: a distribution over seeds
 
 
 def log(msg: str) -> None:
@@ -218,8 +219,8 @@ def run_cycle(store: LiveStore, lo: date, seeds: int, announced: set | None) -> 
             summary.append(dict(engine=f"{name} (mean of {len(res)} seeds)", gated_trades=np.mean([s[0]["trades"] for s in st]),
                                 gated_closed_pnl=gp.mean(), ungated_trades=np.mean([s[1]["trades"] for s in st]), ungated_closed_pnl=rp.mean(),
                                 note=f"ungated min {rp.min():+,.0f} / max {rp.max():+,.0f}; positive in {(rp > 0).mean():.0%} of seeds"))
-            sheets["Decoded replica gated curve"] = mean_curve([g[3] for _, g, _ in res])
-            sheets["Decoded replica ungated curve"] = mean_curve([r[3] for _, _, r in res])
+            sheets[f"{name} gated curve"] = mean_curve([g[3] for _, g, _ in res])
+            sheets[f"{name} ungated curve"] = mean_curve([r[3] for _, _, r in res])
             lines.append(f"  {name:<16} {len(res)} seeds: gated mean {gp.mean():>+9,.0f} | ungated mean {rp.mean():>+9,.0f} "
                          f"(min {rp.min():+,.0f}, max {rp.max():+,.0f}, {(rp > 0).mean():.0%} of seeds > 0)")
     if announced is not None:

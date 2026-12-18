@@ -3,12 +3,14 @@
   Own scanner     - 5-min bursts found in the candles, through the eight-check gate
   Broker signals  - AlphaEdge signals (date, time, index, side) replayed through the gate
   Decoded replica - random signal times (pattern from the broker signals) + EMA-trend direction; many seeds
+  Two-layer model - expiry-aware daily signal count x per-minute volatility/IV hazard + trend direction; many seeds (two_layer_model.py)
 Moved out of app.py unchanged, except for the optional `until` cut-off used when the day is still in progress.
 """
 from __future__ import annotations
 
 import os
 from datetime import date
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -60,6 +62,35 @@ def replica_signals(seed: int, days: list[str], candles: dict, real: pd.DataFram
     return pd.DataFrame(out, columns=SIG_COLS)
 
 
+def two_layer_signals(store: CandleStore, days: list[str], seeds: int, until: pd.Timestamp | None) -> list[pd.DataFrame]:
+    """Two-layer model (two_layer_model.py): one signal frame per seed. Needs 1-min ATM option data (4 Dhan calls per cycle for today;
+    finished days are cached) plus the AlphaEdge cards' Expiry column for holiday-shifted expiries."""
+    import two_layer_model as TL
+    model, client = TL.TwoLayerModel.load(), store._client_()
+    known = TL.known_expiries(Path(__file__).resolve().parent.parent / "signals" / "signals.xlsx")
+    now = until.replace(tzinfo=None) if until is not None else None
+    today = now.date() if now is not None else date.today()      # today is fetched fresh, earlier days are cached
+    feats = {}
+    for d in days:
+        day = date.fromisoformat(d)
+        dte = TL.dte_pair(day, known)
+        for sym in SYMS:
+            A = TL.atm_day(client, sym, day, today)
+            if len(A) < 20:
+                continue
+            feats[(sym, d)] = (TL.minute_features(A["spot"], A["ce_iv"], A["pe_iv"]), model.n_expected(sym, dte))
+    if not feats:
+        raise ValueError("no ATM option data from Dhan yet")
+    out = []
+    for seed in range(seeds):
+        rows = []
+        for (sym, d), (F, n) in feats.items():
+            cap = now if (now is not None and d == f"{now:%Y-%m-%d}") else None
+            rows += model.signals(seed, sym, date.fromisoformat(d), F, n, cap)
+        out.append(pd.DataFrame(rows, columns=SIG_COLS))
+    return out
+
+
 def run_engine(name: str, store: CandleStore, lo: date, hi: date, candles: dict, real: pd.DataFrame, seeds: int,
                until: pd.Timestamp | None = None):
     cfg = store.cfg
@@ -81,7 +112,8 @@ def run_engine(name: str, store: CandleStore, lo: date, hi: date, candles: dict,
         return [("", g, r)]
     days = sorted({d.strftime("%Y-%m-%d") for d in pd.to_datetime(candles["NIFTY"]["ts"])})
     out = []
+    frames = two_layer_signals(store, days, seeds, until) if name == "Two-layer model" else None
     for s in range(seeds):
-        g, r = replay(replica_signals(s, days, candles, real, until))
+        g, r = replay(frames[s] if frames is not None else replica_signals(s, days, candles, real, until))
         out.append((f"seed {s}", g, r))
     return out

@@ -18,7 +18,8 @@ from live_engines import _stats  # noqa: E402  (same P&L / open-trade arithmetic
 
 RESULTS = Path(__file__).resolve().parent / "live" / "live_results.xlsx"
 TZ = ZoneInfo("Asia/Kolkata")
-ENGINES = ["Own scanner", "Broker signals", "Decoded replica"]
+ENGINES = ["Own scanner", "Broker signals", "Decoded replica", "Two-layer model"]
+SEEDED = ("Decoded replica", "Two-layer model")
 COLS = ["date", "time", "index", "contract", "side", "entry", "exit", "exit_reason", "pnl", "verdict", "skip_reason"]
 
 st.set_page_config(page_title="Live engines", layout="wide")
@@ -73,7 +74,7 @@ def body() -> None:
     mode = left.radio("Trades counted", ["Gated (eight-check gate)", "Ungated (raw engine)"], horizontal=True)
     gated = mode.startswith("Gated")
     kind = "gated" if gated else "ungated"
-    days = sorted({str(d) for e in ENGINES for d in sheets.get(f"{e} {kind}", pd.DataFrame(columns=["date"]))["date"].dropna()})
+    days = sorted({str(d) for e in ENGINES for d in sheets.get(f"{e} {kind}", pd.DataFrame()).get("date", pd.Series(dtype=object)).dropna()})   # an engine with no trades has an empty sheet with no 'date' column
     day = right.selectbox("Day", ["All days"] + days[::-1], index=1 if days else 0)
 
     def led(e: str) -> pd.DataFrame | None:
@@ -83,12 +84,12 @@ def body() -> None:
         return d if day == "All days" else d[d["date"].astype(str) == day]
 
     # ---- one card per engine
-    cols = st.columns(3)
+    cols = st.columns(len(ENGINES))
     for col, e in zip(cols, ENGINES):
         with col.container(border=True):
             st.subheader(e)
             d = led(e)
-            if e == "Decoded replica" or d is None:
+            if e in SEEDED or d is None:
                 row = summ[summ.engine.astype(str).str.startswith(e)] if len(summ) and "engine" in summ else pd.DataFrame()
                 if row.empty:
                     st.caption("no data yet")
@@ -110,18 +111,19 @@ def body() -> None:
 
     # ---- equity curves: every engine, even one with no trades yet (flat at 0)
     series = {e: curve(led(e)) for e in ("Own scanner", "Broker signals")}
-    rep = sheets.get(f"Decoded replica {kind} curve")
-    if rep is not None and len(rep):
-        rep = rep[rep["ts"].astype(str).str[:10] == day] if day != "All days" else rep
-        if len(rep):
-            series["Decoded replica (mean of seeds)"] = pd.Series(rep["mean"].to_numpy(), index=pd.to_datetime(rep["ts"]))
+    for sname in SEEDED:
+        rep = sheets.get(f"{sname} {kind} curve")
+        if rep is not None and len(rep):
+            rep = rep[rep["ts"].astype(str).str[:10] == day] if day != "All days" else rep
+            if len(rep):
+                series[f"{sname} (mean of seeds)"] = pd.Series(rep["mean"].to_numpy(), index=pd.to_datetime(rep["ts"]))
     idx = sorted(set().union(*[s_.index for s_ in series.values() if s_ is not None]))
     if idx:
         st.subheader("Cumulative P&L by entry time - all engines")
         st.line_chart(pd.DataFrame({k: (v.reindex(idx).ffill().fillna(0.0) if v is not None else 0.0) for k, v in series.items()}, index=idx))
         if any(v is None for v in series.values()):
             st.caption("An engine drawn flat at 0 has not entered any trade " + ("(the gate rejected its signals). " if gated else "yet. ")
-                       + "Decoded replica is simulated, so it appears as the mean over its seeds.")
+                       + "Decoded replica and Two-layer model are simulated, so they appear as the mean over their seeds.")
 
     # ---- trades from every engine in one table
     st.subheader("Trades")
