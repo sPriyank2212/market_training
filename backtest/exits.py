@@ -42,7 +42,8 @@ def simulate_exit(entry: float, bars: pd.DataFrame, units: int, cfg: dict) -> Tr
     sl, t1, t2 = entry * (1 - e["sl_pct"]), entry * (1 + e["t1_pct"]), entry * (1 + e["t2_pct"])
     flat = pd.Timestamp(f"{bars['ts_close'].iloc[0]:%Y-%m-%d} {e['flatten_time']}", tz=bars["ts_close"].iloc[0].tz) \
         if len(bars) else None
-    t1_units = int(units * e["t1_fraction"])
+    be_trig, be_lock = e.get("be_trigger"), e.get("be_lock", 0.0)
+    stop, t1_units = sl, int(units * e["t1_fraction"])
     legs, left, t1_done, last = [], units, False, None
 
     def done(reason, ts):
@@ -55,9 +56,9 @@ def simulate_exit(entry: float, bars: pd.DataFrame, units: int, cfg: dict) -> Tr
             break
         last = b
         if not t1_done:
-            if b.p_low <= sl:                                   # SL first, even if the bar also spans T1/T2
-                legs.append(("SL", left, sl))
-                return done("SL", b.ts_close)
+            if b.p_low <= stop:                                 # SL first, even if the bar also spans T1/T2
+                legs.append(("SL" if stop == sl else "BE", left, stop))
+                return done("SL" if stop == sl else "BE", b.ts_close)
             if b.p_high >= t2:                                  # gapped through T1 and T2 in one bar
                 legs += [("T1", t1_units, t1), ("T2", left - t1_units, t2)]
                 t1_done = True
@@ -66,6 +67,8 @@ def simulate_exit(entry: float, bars: pd.DataFrame, units: int, cfg: dict) -> Tr
                 legs.append(("T1", t1_units, t1))
                 left -= t1_units
                 t1_done = True                                   # cost-stop active from the NEXT bar
+            elif be_trig and stop == sl and b.p_high >= entry * (1 + be_trig):
+                stop = entry * (1 + be_lock)                     # near-miss guard: lock in cost/profit from the next bar
         else:
             if b.p_low <= entry:                                 # cost-stop first, even if bar also spans T2
                 legs.append(("COST", left, entry))

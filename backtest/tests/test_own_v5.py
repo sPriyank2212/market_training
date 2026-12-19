@@ -68,3 +68,14 @@ def test_v5_overrides_do_not_leak_into_the_base_config():
     v5 = {**base, **{k: {**base[k], **v} for k, v in E.V5.items()}}
     assert v5["gate"]["gap_min"] == 0.20 and v5["exits"]["t2_pct"] == 0.35
     assert base["gate"]["gap_min"] == 0.0 and base["exits"]["t2_pct"] == CFG0["exits"]["t2_pct"]
+
+
+def test_v5_tuned_variant_overrides_only_exits_and_cap():
+    import engines as E
+    from dhan_client import load_config
+    cfg = load_config("v4"); v = E.VARIANTS["Own scanner v5 tuned"]
+    merged = {**cfg, **{k: {**cfg[k], **x} for k, x in v.items()}}
+    assert merged["gate"]["gap_min"] == 0.20 and merged["gate"]["th_trig"] == cfg["gate"]["th_trig"]     # entries identical to v5
+    assert (merged["exits"]["t1_pct"], merged["exits"]["t1_fraction"], merged["exits"]["flatten_time"]) == (0.10, 0.25, "15:00")
+    assert merged["risk"]["max_trades_per_day"] == 4 and merged["risk"]["lot_size"] == cfg["risk"]["lot_size"]
+    assert merged["exits"]["sl_pct"] == cfg["exits"]["sl_pct"]

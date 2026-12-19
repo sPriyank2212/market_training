@@ -89,6 +89,17 @@ def opening_gap_pct(cfg: dict, store: CandleStore, sym: str, day: date, lookback
     return float("nan")
 
 
+def sized_units(cfg: dict, sym: str, premium: float) -> int:
+    """Units to trade. Default: one contract lot. If risk.risk_rupees is set: equal-risk sizing - the number of lots whose stop-loss distance
+    (sl_pct x premium x lot) is closest to that rupee amount, between 1 and risk.max_lots."""
+    lot = cfg["risk"]["lot_size"][sym]
+    r = cfg["risk"].get("risk_rupees")
+    if not r:
+        return lot
+    lots = round(r / (cfg["exits"]["sl_pct"] * premium * lot))
+    return lot * int(min(max(lots, 1), cfg["risk"].get("max_lots", 4)))
+
+
 def run_day(cfg: dict, store: CandleStore, day: date, gated: bool = True) -> list[dict]:
     feats, cands, nobar_rows = {}, [], []
     engine = cfg["run"].get("scanner", "own") == "engine_gate"
@@ -111,7 +122,7 @@ def run_day(cfg: dict, store: CandleStore, day: date, gated: bool = True) -> lis
             for i, sig in G.candidate_rows(feats[sym], sym, cfg):
                 if rules:
                     row = ind[ind["ts_close"] == feats[sym]["ts_close"].iloc[i]]
-                    if row.empty or not IND.passes({**row.iloc[0].to_dict(), "m5": sig.m5}, sig.side, rules):
+                    if row.empty or not IND.passes({**row.iloc[0].to_dict(), "m5": sig.m5, "rng": sig.rng}, sig.side, rules):
                         continue
                 cands.append((feats[sym]["ts_close"].iloc[i], sym, i, sig))
     cands.sort(key=lambda c: (c[0], c[1]))
@@ -143,7 +154,7 @@ def run_day(cfg: dict, store: CandleStore, day: date, gated: bool = True) -> lis
         vetoes = (["OPEN"] if sym in pending else []) + (["LATE"] if entry_ts >= flat else [])
         gate_reason = v.skip_reason if gated else ""
         take = not vetoes and not gate_reason
-        lot = cfg["risk"]["lot_size"][sym]
+        lot = sized_units(cfg, sym, prem)
 
         row = dict(date=f"{day:%Y-%m-%d}", time=sig.ts.strftime("%H:%M"), index=sym, contract=contract.label,
                    side="CE" if sig.side > 0 else "PE", entry=round(prem, 2), lot=lot,

@@ -100,3 +100,11 @@ def test_relative_volume_excludes_today():
     chg = I.features(d2).relvol
     assert np.allclose(base.iloc[:-75].fillna(-1), chg.iloc[:-75].fillna(-1))      # earlier bars unchanged (no look-ahead)
     assert (chg.iloc[-75:] > base.iloc[-75:] * 10).all()            # today's own volume never enters its baseline
+
+
+def test_passes_rng_side():
+    row = {"close": 100.0, "vwap": 99.0, "rng": 0.7}
+    assert I.passes(row, +1, {"rng_side": 0.0})          # CE, upper half
+    assert not I.passes(row, -1, {"rng_side": 0.0})      # PE needs the lower half
+    assert not I.passes({**row, "rng": float("nan")}, +1, {"rng_side": 0.0})
+    assert not I.passes(row, +1, {"rng_side": 0.3})      # margin: needs rng > 0.8

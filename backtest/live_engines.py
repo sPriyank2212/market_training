@@ -3,7 +3,7 @@
 Every cycle it
   1. pulls today's 5-minute NIFTY/SENSEX candles from Dhan (read-only; the still-forming bar is dropped),
   2. reads the AlphaEdge signals kept up to date by live_signals.py (signals/signals.xlsx),
-  3. re-runs Own scanner, Own scanner v5 and Broker signals through the eight-check gate (v4 config) on REAL Dhan option prices,
+  3. re-runs Own scanner, Own scanner v5, Own scanner v5 tuned and Broker signals through the eight-check gate (v4 config) on REAL Dhan option prices,
   4. writes backtest/live/live_results.xlsx and prints a summary plus any NEW entries.
 It only recomputes when a new bar or a new signal row has arrived. Normally started by ../run_all.py.
 
@@ -41,7 +41,7 @@ from dhan_client import TokenExpiredError, load_config  # noqa: E402
 TZ = ZoneInfo("Asia/Kolkata")
 SIGNALS_XLSX = HERE.parent / "signals" / "signals.xlsx"
 OUT_DIR = HERE / "live"
-ENGINES = ["Own scanner", "Own scanner v5", "Broker signals"]     # real signals only (Dhan candles / AlphaEdge cards); the simulated-signal engines are research-only
+ENGINES = ["Own scanner", "Own scanner v5", "Own scanner v5 tuned", "Broker signals"]     # real signals only (Dhan candles / AlphaEdge cards); the simulated-signal engines are research-only
 SEEDED = ()                                                       # (kept for the seeded-engine code paths: Decoded replica, Two-layer model)
 
 

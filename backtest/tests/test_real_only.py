@@ -78,3 +78,32 @@ def test_live_real_today_is_never_cached_but_other_days_are(monkeypatch, tmp_pat
         assert list(P._OPT_KS) == list(range(-5, 6))
     finally:
         P._OPT_KS = old_ks
+
+
+def test_sized_units_equal_risk():
+    import backtest as B
+    cfg = {"risk": {"lot_size": {"NIFTY": 65}}, "exits": {"sl_pct": 0.15}}
+    assert B.sized_units(cfg, "NIFTY", 160.0) == 65                       # default: one lot
+    cfg["risk"]["risk_rupees"] = 3000                                     # 0.15 x 160 x 65 = 1560 per lot -> 2 lots
+    assert B.sized_units(cfg, "NIFTY", 160.0) == 130
+    assert B.sized_units(cfg, "NIFTY", 400.0) == 65                       # dearer option -> fewer lots, never below 1
+    cfg["risk"]["max_lots"] = 2
+    assert B.sized_units(cfg, "NIFTY", 20.0) == 130                       # capped
+
+
+def _bars(rows):
+    import pandas as pd
+    ts = pd.date_range("2026-12-18 10:05", periods=len(rows), freq="5min", tz="Asia/Kolkata")
+    return pd.DataFrame({"ts_close": ts, "p_high": [r[0] for r in rows], "p_low": [r[1] for r in rows], "p_close": [r[2] for r in rows]})
+
+
+def test_breakeven_guard_saves_near_miss_and_is_off_by_default():
+    from exits import simulate_exit
+    base = {"sl_pct": 0.15, "t1_pct": 0.10, "t1_fraction": 0.25, "t2_pct": 0.35, "flatten_time": "15:00", "intrabar_tiebreak": "sl_first"}
+    # price rises to +8% (not T1), then falls through the stop
+    bars = _bars([(108, 99, 105), (106, 80, 82)])
+    assert simulate_exit(100.0, bars, 100, {"exits": base}).exit_reason == "SL"
+    r = simulate_exit(100.0, bars, 100, {"exits": {**base, "be_trigger": 0.06}})
+    assert r.exit_reason == "BE" and abs(r.pnl) < 1e-9                    # stopped at cost instead of -15%
+    r2 = simulate_exit(100.0, _bars([(108, 99, 105), (112, 101, 110)]), 100, {"exits": {**base, "be_trigger": 0.06}})
+    assert r2.exit_reason in ("T1", "T2", "EOD") and r2.pnl > 0           # still reaches T1

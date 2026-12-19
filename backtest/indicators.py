@@ -194,6 +194,7 @@ def passes(row, side: int, rules: dict) -> bool:
       rsi15/30  [lo,hi] -> side*(RSI-50) strictly between lo and hi (e.g. [0, 25]: trending, not stretched)
       mom15/30  true  -> price change over that window has the signal's sign
       atr_k     k     -> |5-min burst| >= k x ATR(14) of the 5-min bars
+      rng_side  m     -> the signal's side of the day's range: side*(rng - 0.5) > m (CE in the upper half, PE in the lower; needs row["rng"])
     """
     def ok(x):
         return x is not None and x == x
@@ -210,6 +211,9 @@ def passes(row, side: int, rules: dict) -> bool:
             lo, hi = r[f"rsi{t}"]
             if not (ok(row[f"rsi{t}"]) and lo < side * (row[f"rsi{t}"] - 50) < hi):
                 return False
+    if r.get("rng_side") is not None:
+        if not (ok(row.get("rng")) and side * (row["rng"] - 0.5) > r["rng_side"]):
+            return False
     if r.get("atr_k"):
         if not (ok(row["atr5"]) and ok(row.get("m5")) and abs(row["m5"]) >= r["atr_k"] * row["atr5"]):
             return False

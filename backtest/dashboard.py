@@ -18,7 +18,7 @@ from live_engines import _stats  # noqa: E402  (same P&L / open-trade arithmetic
 
 RESULTS = Path(__file__).resolve().parent / "live" / "live_results.xlsx"
 TZ = ZoneInfo("Asia/Kolkata")
-ENGINES = ["Own scanner", "Own scanner v5", "Broker signals"]
+ENGINES = ["Own scanner", "Own scanner v5", "Own scanner v5 tuned", "Broker signals"]
 SEEDED = ()                                    # simulated-signal engines are research-only
 COLS = ["date", "time", "index", "contract", "side", "entry", "exit", "exit_reason", "pnl", "verdict", "skip_reason"]
 

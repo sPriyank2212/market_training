@@ -2,6 +2,7 @@
 
   Own scanner     - 5-min bursts found in the candles, through the eight-check gate
   Own scanner v5  - the same scanner, but no trades on days that open within 0.20% of yesterday's close, and a wider T2 target (0.35)
+  Own scanner v5 tuned - v5 entries, exits tuned on real prices (T1 +10% sells 25%, flat 15:00, max 4 trades/day)
   Own scanner v6  - v5 plus multi-timeframe indicator rules from Dhan candles (indicators.py): price above/below VWAP, 15-min MACD and RSI
                     (not stretched), and a burst of at least 0.65 x ATR(14) of the 5-min bars
   Broker signals  - AlphaEdge signals (date, time, index, side) replayed through the gate
@@ -27,7 +28,11 @@ SYMS = ("NIFTY", "SENSEX")
 SIG_COLS = ["date", "time", "index", "side"]
 V5 = {"gate": {"gap_min": 0.20}, "exits": {"t2_pct": 0.35}}      # chosen on Oct 2025-Aug 2026 only (research notes: Sep-Dec 2026 was the untouched test)
 V6 = {"gate": {"gap_min": 0.20, "v6": {"vwap": True, "macd15": True, "rsi15": [-50, 25], "atr_k": 0.65}}, "exits": {"t2_pct": 0.35}}
-VARIANTS = {"Own scanner v5": V5, "Own scanner v6": V6}
+# v5 entries with exits tuned on REAL prices (research/exits_sizing, train Oct25-Mar26 + validation Apr-Aug26 only): T1 +10% selling a quarter,
+# stop 15%, T2 +35%, flat at 15:00, at most 4 trades a day. On the untouched Sep-Dec 2026 test it still lost (-9.4k vs v5 -19.1k): a live comparison, not a proven edge.
+V5T = {"gate": {"gap_min": 0.20}, "exits": {"sl_pct": 0.15, "t1_pct": 0.10, "t1_fraction": 0.25, "t2_pct": 0.35, "flatten_time": "15:00"},
+       "risk": {"max_trades_per_day": 4}}
+VARIANTS = {"Own scanner v5": V5, "Own scanner v5 tuned": V5T, "Own scanner v6": V6}
 
 
 def summarize(rows: list[dict]) -> tuple[float, int, float, pd.DataFrame]:
