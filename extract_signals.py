@@ -347,7 +347,7 @@ def write_output(rows: list[dict], out: Path) -> None:
             c.font = Font(bold=True)
         ws.freeze_panes = "A2"
         for i, c in enumerate(cols, 1):
-            width = max(len(str(c)), *(len(str(r[c])) for r in rows if r[c] is not None))
+            width = max([len(str(c))] + [len(str(r[c])) for r in rows if r[c] is not None])
             ws.column_dimensions[get_column_letter(i)].width = min(width + 2, 40)
         wb.save(out)
 
