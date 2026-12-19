@@ -6,6 +6,11 @@
   Own scanner v6  - v5 plus multi-timeframe indicator rules from Dhan candles (indicators.py): price above/below VWAP, 15-min MACD and RSI
                     (not stretched), and a burst of at least 0.65 x ATR(14) of the 5-min bars
   Broker signals  - AlphaEdge signals (date, time, index, side) replayed through the gate
+  AlphaEdge fixed - AlphaEdge's own cards (strike, entry, SL, T1) with the research fixes: NIFTY only, a 5-minute buy limit at the card's
+                    price; all out at T1/SL. "+ half-exits": half at T1, the rest to T2 with a cost stop. P&L NET of slippage and costs;
+                    ungated = every card at market (AlphaEdge as it is). See alphaedge_fixed.py
+  Momentum + range levels - our own NIFTY strategy (research/decode2): trend side, a 5-min index move >= 0.25% with the trade,
+                    the Rs 160 strike above its own VWAP, stop/target 8x/6x the option's 1-min range; NET. See momentum_range.py
   Decoded replica - random signal times (pattern from the broker signals) + EMA-trend direction; many seeds
   Two-layer model - expiry-aware daily signal count x per-minute volatility/IV hazard + trend direction; many seeds (two_layer_model.py);
                     filled at the next 5-min close (see fill_at_next_close)
@@ -21,6 +26,8 @@ import numpy as np
 import pandas as pd
 
 os.environ.setdefault("BACKTEST_VERSION", "v4")
+import alphaedge_fixed as AF
+import momentum_range as MR
 import backtest as B
 from candles import CandleStore
 
@@ -123,6 +130,12 @@ def run_engine(name: str, store: CandleStore, lo: date, hi: date, candles: dict,
     cfg = store.cfg
     if cfg.get("mode") != "real" and not os.environ.get("ALLOW_MODELLED_PREMIUMS"):
         cfg["mode"] = "real"                                     # real Dhan option prices only (research comparison: ALLOW_MODELLED_PREMIUMS=1)
+    if name in AF.ENGINES:                                       # own card pricing on real 1-min bars (never modelled), net of costs
+        g, u = AF.run(cfg, lo, hi, AF.ENGINES[name], until)
+        return [("", summarize(g), summarize(u))]
+    if name in MR.ENGINES:                                       # our own NIFTY momentum strategy on real 1-min option bars, net of costs
+        g, u = MR.run(cfg, lo, hi, MR.ENGINES[name], until)
+        return [("", summarize(g), summarize(u))]
     if name == "Own scanner" or name in VARIANTS:
         cfg["run"]["scanner"] = "own"
         if name in VARIANTS:                                     # same config with the variant's overrides; premium paths are shared (same keys)

@@ -4,6 +4,7 @@ Every cycle it
   1. pulls today's 5-minute NIFTY/SENSEX candles from Dhan (read-only; the still-forming bar is dropped),
   2. reads the AlphaEdge signals kept up to date by live_signals.py (signals/signals.xlsx),
   3. re-runs Own scanner, Own scanner v5, Own scanner v5 tuned and Broker signals through the eight-check gate (v4 config) on REAL Dhan option prices,
+     and AlphaEdge fixed / AlphaEdge fixed + half-exits (AlphaEdge's own cards with the research fixes, net of costs; alphaedge_fixed.py),
   4. writes backtest/live/live_results.xlsx and prints a summary plus any NEW entries.
 It only recomputes when a new bar or a new signal row has arrived. Normally started by ../run_all.py.
 
@@ -33,6 +34,7 @@ import pandas as pd
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 os.environ.setdefault("BACKTEST_VERSION", "v4")
+import alphaedge_fixed as AF  # noqa: E402
 import backtest as B  # noqa: E402
 import engines as E  # noqa: E402
 from candles import IST, CandleStore, _empty, fetch_day_dhan  # noqa: E402
@@ -41,7 +43,8 @@ from dhan_client import TokenExpiredError, load_config  # noqa: E402
 TZ = ZoneInfo("Asia/Kolkata")
 SIGNALS_XLSX = HERE.parent / "signals" / "signals.xlsx"
 OUT_DIR = HERE / "live"
-ENGINES = ["Own scanner", "Own scanner v5", "Own scanner v5 tuned", "Broker signals"]     # real signals only (Dhan candles / AlphaEdge cards); the simulated-signal engines are research-only
+ENGINES = ["Own scanner", "Own scanner v5", "Own scanner v5 tuned", "Broker signals",
+           "AlphaEdge fixed", "AlphaEdge fixed + half-exits", "Momentum + range levels"]   # real signals only (Dhan candles / AlphaEdge cards); the simulated-signal engines are research-only
 SEEDED = ()                                                       # (kept for the seeded-engine code paths: Decoded replica, Two-layer model)
 
 
@@ -265,12 +268,20 @@ def main() -> int:
     live_real.install()                       # today's real option legs: fetched fresh, never cached
     cfg = load_config("v4")
     store = LiveStore(cfg)
-    last_fp, announced, finalized, last_err = None, None, None, None
+    last_fp, announced, finalized, last_err, note_err = None, None, None, None, None
     log("live engines started (Dhan read-only + AlphaEdge signals); Ctrl-C to stop")
     while True:
         now = datetime.now(TZ)
         ph = phase(now)
         due = args.once or last_fp is None or ph == "session" or (ph == "after_close" and finalized != now.date())
+        if due and ph == "session":
+            try:                                                  # when each AlphaEdge card was first seen (alphaedge_fixed: entry from then, LATE if > 5 min)
+                AF.note_seen(pd.Timestamp(now))
+                note_err = None
+            except Exception as e:
+                if note_err != repr(e):
+                    log(f"could not note new AlphaEdge cards: {type(e).__name__}: {e}")
+                note_err = repr(e)
         if due:
             try:
                 store.set_today(now.date())

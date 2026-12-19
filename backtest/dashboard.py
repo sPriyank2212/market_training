@@ -18,7 +18,9 @@ from live_engines import _stats  # noqa: E402  (same P&L / open-trade arithmetic
 
 RESULTS = Path(__file__).resolve().parent / "live" / "live_results.xlsx"
 TZ = ZoneInfo("Asia/Kolkata")
-ENGINES = ["Own scanner", "Own scanner v5", "Own scanner v5 tuned", "Broker signals"]
+ENGINES = ["Own scanner", "Own scanner v5", "Own scanner v5 tuned", "Broker signals", "AlphaEdge fixed", "AlphaEdge fixed + half-exits",
+           "Momentum + range levels"]
+NET = {"AlphaEdge fixed", "AlphaEdge fixed + half-exits", "Momentum + range levels"}   # P&L after slippage and costs; the others are gross
 SEEDED = ()                                    # simulated-signal engines are research-only
 COLS = ["date", "time", "index", "contract", "side", "entry", "exit", "exit_reason", "pnl", "verdict", "skip_reason"]
 
@@ -28,6 +30,10 @@ st.set_page_config(page_title="Live engines", layout="wide")
 @st.cache_data(show_spinner=False)
 def load(path: str, mtime: float) -> dict:                  # mtime in the key -> re-read only when the file changed
     return pd.read_excel(path, sheet_name=None)
+
+
+def sheet(engine: str, kind: str) -> str:
+    return f"{engine} {kind}"[:31]                         # Excel's limit on sheet names (live_engines writes them cut the same way)
 
 
 def money(x: float) -> str:
@@ -72,20 +78,20 @@ def body() -> None:
 
     # ---- controls
     left, right = st.columns([2, 3])
-    mode = left.radio("Trades counted", ["Gated (eight-check gate)", "Ungated (raw engine)"], horizontal=True)
+    mode = left.radio("Trades counted", ["Gated (eight-check gate / AlphaEdge fixes)", "Ungated (raw engine / every card at market)"], horizontal=True)
     gated = mode.startswith("Gated")
     kind = "gated" if gated else "ungated"
-    days = sorted({str(d) for e in ENGINES for d in sheets.get(f"{e} {kind}", pd.DataFrame()).get("date", pd.Series(dtype=object)).dropna()})   # an engine with no trades has an empty sheet with no 'date' column
+    days = sorted({str(d) for e in ENGINES for d in sheets.get(sheet(e, kind), pd.DataFrame()).get("date", pd.Series(dtype=object)).dropna()})   # an engine with no trades has an empty sheet with no 'date' column
     day = right.selectbox("Day", ["All days"] + days[::-1], index=1 if days else 0)
 
     def led(e: str) -> pd.DataFrame | None:
-        d = sheets.get(f"{e} {kind}")
+        d = sheets.get(sheet(e, kind))
         if d is None or d.empty or "date" not in d:
             return d
         return d if day == "All days" else d[d["date"].astype(str) == day]
 
-    # ---- one card per engine
-    cols = st.columns(len(ENGINES))
+    # ---- one card per engine, three to a row
+    cols = [c_ for i in range(0, len(ENGINES), 3) for c_ in st.columns(3)][: len(ENGINES)]
     for col, e in zip(cols, ENGINES):
         with col.container(border=True):
             st.subheader(e)
@@ -103,7 +109,8 @@ def body() -> None:
                 continue
             s = _stats(d)
             total = s["closed_pnl"] + s["open_pnl"]
-            st.metric("Total P&L (₹, 1 lot)", money(total), delta=f"{money(s['open_pnl'])} open" if s["open"] else None, delta_color="off")
+            st.metric("Total P&L (₹, 1 lot, net of costs)" if e in NET else "Total P&L (₹, 1 lot)", money(total),
+                      delta=f"{money(s['open_pnl'])} open" if s["open"] else None, delta_color="off")
             a, b, w = st.columns(3)
             a.metric("Trades", s["trades"])
             b.metric("Open", s["open"])
@@ -144,8 +151,13 @@ def body() -> None:
         st.dataframe(d[["engine"] + [c for c in COLS if c in d]].style.apply(
             lambda r: ["background-color: #fff4d6" if str(r.get("exit_reason")) == "OPEN" else "" for _ in r], axis=1),
             hide_index=True, width="stretch")
-    st.caption("Option prices are Dhan's real 1-min option bars (a signal with no real price is skipped), no slippage or brokerage; OPEN = SL/targets not reached yet. "
-               "Gated numbers use the engine's eight-check gate, ungated are every signal. Refreshes every 10 s.")
+    st.caption("Option prices are Dhan's real 1-min option bars (a signal with no real price is skipped); OPEN = SL/targets not reached yet. "
+               "Own scanner engines and Broker signals: no slippage or brokerage; gated = the eight-check gate, ungated = every signal. "
+               "AlphaEdge fixed engines: AlphaEdge's own cards and levels, NET of slippage and costs; gated = the fixes (NIFTY only, 5-minute "
+               "limit at the card's price; NOFILL = never reached it, LATE = card seen more than 5 min after its time), ungated = every card "
+               "bought at market. Momentum + range levels: our own NIFTY rule, NET of slippage and costs; gated = trend side, a 5-min "
+               "index move of 0.25% with the trade, the Rs 160 option above its VWAP, entries until 14:00, stop/target 8x/6x the option's "
+               "1-min range; ungated = the same without the VWAP check, entries until 15:00. Refreshes every 10 s.")
 
 
 st.title("Live engine performance")
