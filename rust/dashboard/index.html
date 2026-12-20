@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rust engines</title>
+<style>
+:root {
+  --surface-0: #f6f6f4; --surface-1: #ffffff; --text-primary: #191919; --text-secondary: #666666; --rule: #e4e4e0; --grid: #ececea;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --good: #0b7a2a; --bad: #c62f30;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --surface-0: #111111; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c; --rule: #2c2c2c; --grid: #262626;
+          --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --good: #3cc36a; --bad: #eb6263; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--surface-0); color: var(--text-primary); }
+header { padding: 18px 24px 8px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+.sub { color: var(--text-secondary); font-size: 13px; }
+nav { display: flex; gap: 4px; padding: 0 24px; border-bottom: 1px solid var(--rule); }
+nav button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 14px; font: inherit; color: var(--text-secondary); cursor: pointer; }
+nav button.on { color: var(--text-primary); border-bottom-color: var(--text-primary); font-weight: 600; }
+main { padding: 18px 24px 40px; max-width: 1280px; }
+.card { background: var(--surface-1); border: 1px solid var(--rule); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+.card h2 { font-size: 15px; margin: 0 0 10px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.tile { background: var(--surface-1); border: 1px solid var(--rule); border-radius: 10px; padding: 14px; }
+.tile .name { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.tile .big { font-size: 26px; font-weight: 650; margin: 6px 0 2px; font-variant-numeric: tabular-nums; }
+.tile .rule { color: var(--text-secondary); font-size: 12px; min-height: 34px; }
+.kv { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; font-size: 13px; margin-top: 8px; font-variant-numeric: tabular-nums; }
+.kv span:nth-child(odd) { color: var(--text-secondary); }
+.pos { color: var(--good); } .neg { color: var(--bad); }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; margin-bottom: 6px; }
+.legend label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+#chart { position: relative; }
+#chart svg { display: block; width: 100%; height: 340px; }
+.tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px;
+       font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12); display: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { padding: 6px 8px; border-bottom: 1px solid var(--rule); text-align: right; }
+th:first-child, td:first-child, th.l, td.l { text-align: left; }
+th { color: var(--text-secondary); font-weight: 500; position: sticky; top: 0; background: var(--surface-1); }
+.scroll { max-height: 460px; overflow: auto; }
+.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; font-size: 13px; }
+select, input { font: inherit; padding: 5px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface-1); color: var(--text-primary); }
+.status { padding: 10px 14px; border-radius: 8px; border: 1px solid var(--rule); background: var(--surface-1); margin-bottom: 16px; }
+.hidden { display: none; }
+.note { color: var(--text-secondary); font-size: 12px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>NIFTY option paper engines (Rust)</h1>
+  <div class="sub" id="sub">Loading…</div>
+</header>
+<nav><button id="tab-bt" class="on">Backtest, 14 months</button><button id="tab-live">Live paper</button></nav>
+<main>
+  <section id="bt">
+    <div class="tiles" id="tiles"></div>
+    <div class="card">
+      <h2>Rs1 lakh account, real Dhan bars, after all costs</h2>
+      <div class="legend" id="legend"></div>
+      <div id="chart"><svg id="svg"></svg><div class="tip" id="tip"></div></div>
+      <div class="note">Each engine starts with Rs1,00,000. Daily target A and B size 3 lots per Rs1 lakh of the morning's capital; the other two trade 1 lot.</div>
+    </div>
+    <div class="card">
+      <h2>Month by month (Rs)</h2>
+      <div class="scroll"><table id="months"></table></div>
+    </div>
+    <div class="card">
+      <h2>Trades</h2>
+      <div class="filters">
+        <label>Engine <select id="f-eng"></select></label>
+        <label>Month <select id="f-month"><option value="">All</option></select></label>
+        <label>Result <select id="f-res"><option value="">All</option><option value="w">Winners</option><option value="l">Losers</option></select></label>
+        <span id="f-count" class="sub"></span>
+      </div>
+      <div class="scroll"><table id="trades"></table></div>
+    </div>
+  </section>
+  <section id="live" class="hidden">
+    <div class="status" id="live-status">Loading…</div>
+    <div class="tiles" id="live-tiles"></div>
+    <div class="card"><h2>Today's trades</h2><div class="scroll"><table id="live-trades"></table></div></div>
+    <div class="card"><h2>Booked days</h2><div class="scroll"><table id="live-hist"></table></div></div>
+  </section>
+</main>
+<script>
+const COLORS = ["--s1", "--s2", "--s3", "--s4"];
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const rs = v => (v < 0 ? "−" : "") + "₹" + Math.abs(Math.round(v)).toLocaleString("en-IN");
+const sgn = v => v > 0 ? "pos" : v < 0 ? "neg" : "";
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+let BT = null, shown = new Set();
+
+document.getElementById("tab-bt").onclick = () => tab("bt");
+document.getElementById("tab-live").onclick = () => tab("live");
+function tab(t) {
+  document.getElementById("bt").classList.toggle("hidden", t !== "bt");
+  document.getElementById("live").classList.toggle("hidden", t !== "live");
+  document.getElementById("tab-bt").classList.toggle("on", t === "bt");
+  document.getElementById("tab-live").classList.toggle("on", t === "live");
+}
+
+async function loadBT() {
+  const r = await fetch("/backtest.json"); BT = await r.json();
+  if (!BT.engines) { document.getElementById("sub").textContent = "No backtest yet: run  engine backtest"; return; }
+  document.getElementById("sub").textContent = `${BT.from} to ${BT.to} · ${BT.days} trading days · computed in ${BT.seconds.toFixed(2)} s by the Rust engine`;
+  BT.engines.forEach(e => shown.add(e.id));
+  tiles(); legend(); chart(); months(); tradeFilters(); trades();
+}
+
+function tiles() {
+  document.getElementById("tiles").innerHTML = BT.engines.map((e, i) => {
+    const s = e.summary;
+    return `<div class="tile"><div class="name"><span class="sw" style="background:var(${COLORS[i]})"></span>${esc(e.name)}</div>
+      <div class="big ${sgn(s.net)}">${rs(s.end)}</div><div class="rule">${esc(e.rule)}</div>
+      <div class="kv"><span>Net</span><span class="${sgn(s.net)}">${rs(s.net)}</span>
+      <span>Lowest point</span><span>${rs(s.lowest)}</span><span>Biggest fall from a high</span><span>${s.max_fall_pct}%</span>
+      <span>Worst day</span><span class="neg">${rs(s.worst_day)} (${s.worst_day_pct}%)</span>
+      <span>Average day</span><span>${s.avg_day_pct}%</span><span>Days +15% or more</span><span>${s.days_15up}</span>
+      <span>Trades · winners</span><span>${s.trades} · ${s.win_pct}%</span><span>Months up</span><span>${s.months_up} of ${s.months}</span>
+      <span>Last 6 months</span><span class="${sgn(s.six_months)}">${rs(s.six_months)}</span></div></div>`;
+  }).join("");
+}
+
+function legend() {
+  document.getElementById("legend").innerHTML = BT.engines.map((e, i) =>
+    `<label><input type="checkbox" data-id="${e.id}" ${shown.has(e.id) ? "checked" : ""}><span class="sw" style="background:var(${COLORS[i]})"></span>${esc(e.name)}</label>`).join("");
+  document.querySelectorAll("#legend input").forEach(cb => cb.onchange = () => { cb.checked ? shown.add(cb.dataset.id) : shown.delete(cb.dataset.id); chart(); });
+}
+
+function chart() {
+  const svg = document.getElementById("svg"), box = svg.getBoundingClientRect();
+  const W = box.width || 900, H = 340, L = 64, R = 16, T = 12, B = 28;
+  const eng = BT.engines.map((e, i) => ({...e, i})).filter(e => shown.has(e.id));
+  const dates = BT.engines[0].curve.map(p => p[0]), n = dates.length;
+  let lo = 1e5, hi = 1e5;
+  eng.forEach(e => e.curve.forEach(p => { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); }));
+  const step = niceStep((hi - lo) / 5), y0 = Math.floor(lo / step) * step, y1 = Math.ceil(hi / step) * step;
+  const X = k => L + (W - L - R) * k / Math.max(1, n - 1), Y = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0 || 1));
+  let g = "";
+  for (let v = y0; v <= y1 + 1; v += step)
+    g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${css(v === 1e5 ? "--text-secondary" : "--grid")}" stroke-width="1" ${v === 1e5 ? 'stroke-dasharray="4 4"' : ""}/>` +
+         `<text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end" font-size="11" fill="${css("--text-secondary")}">${(v / 1e5).toFixed(step < 1e5 ? 1 : 0)}L</text>`;
+  let lastM = "";
+  dates.forEach((d, k) => { const m = d.slice(0, 7); if (m !== lastM && d.slice(5, 7) % 2 === 0 || k === 0) { if (m !== lastM) {
+    g += `<text x="${X(k)}" y="${H - 8}" font-size="11" fill="${css("--text-secondary")}">${new Date(d).toLocaleString("en", {month: "short"})}${d.slice(5, 7) === "01" || k === 0 ? " " + d.slice(2, 4) : ""}</text>`; } } if (m !== lastM) lastM = m; });
+  eng.forEach(e => {
+    const pts = e.curve.map((p, k) => `${X(k).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(" ");
+    g += `<polyline points="${pts}" fill="none" stroke="${css(COLORS[e.i])}" stroke-width="2" stroke-linejoin="round"/>`;
+  });
+  g += `<line id="xh" y1="${T}" y2="${H - B}" stroke="${css("--text-secondary")}" stroke-width="1" visibility="hidden"/>`;
+  g += `<rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" id="hit"/>`;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.innerHTML = g;
+  const tip = document.getElementById("tip"), xh = svg.querySelector("#xh");
+  svg.querySelector("#hit").onmousemove = ev => {
+    const r = svg.getBoundingClientRect(), x = (ev.clientX - r.left) * W / r.width;
+    const k = Math.max(0, Math.min(n - 1, Math.round((x - L) / (W - L - R) * (n - 1))));
+    xh.setAttribute("x1", X(k)); xh.setAttribute("x2", X(k)); xh.setAttribute("visibility", "visible");
+    tip.innerHTML = `<b>${dates[k]}</b><br>` + eng.map(e => `<span class="sw" style="display:inline-block;background:var(${COLORS[e.i]})"></span> ${esc(e.name)}: ${rs(e.curve[k][1])} <span class="${sgn(e.curve[k][2])}">(${e.curve[k][2] >= 0 ? "+" : ""}${rs(e.curve[k][2])})</span>`).join("<br>");
+    tip.style.display = "block";
+    const px = (ev.clientX - r.left), w = tip.offsetWidth;
+    tip.style.left = (px + 14 + w > r.width ? px - w - 14 : px + 14) + "px"; tip.style.top = "10px";
+  };
+  svg.querySelector("#hit").onmouseleave = () => { tip.style.display = "none"; xh.setAttribute("visibility", "hidden"); };
+}
+function niceStep(x) { const p = Math.pow(10, Math.floor(Math.log10(x || 1))), f = x / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; }
+window.addEventListener("resize", () => BT && BT.engines && chart());
+
+function months() {
+  const ms = BT.engines[0].months.map(m => m[0]);
+  let h = `<tr><th>Month</th>${BT.engines.map(e => `<th>${esc(e.name)}</th>`).join("")}</tr>`;
+  ms.forEach((m, k) => { h += `<tr><td>${m}</td>${BT.engines.map(e => { const v = (e.months[k] || [0, 0])[1]; return `<td class="${sgn(v)}">${rs(v)}</td>`; }).join("")}</tr>`; });
+  document.getElementById("months").innerHTML = h;
+}
+
+function tradeFilters() {
+  document.getElementById("f-eng").innerHTML = BT.engines.map(e => `<option value="${e.id}">${esc(e.name)}</option>`).join("");
+  document.getElementById("f-month").innerHTML += BT.engines[0].months.map(m => `<option>${m[0]}</option>`).join("");
+  ["f-eng", "f-month", "f-res"].forEach(id => document.getElementById(id).onchange = trades);
+}
+
+const tradeHead = `<tr><th class="l">Date</th><th class="l">Signal → fill</th><th class="l">Contract</th><th>Lots</th><th>Entry</th><th>Stop</th><th>Target</th><th>Exit</th><th class="l">Why</th><th class="l">Exit time</th><th>P&amp;L</th></tr>`;
+const lvl = v => v === 0 ? "—" : v.toFixed(2);
+const tradeRow = t => `<tr><td class="l">${t.date}</td><td class="l">${t.signal} → ${t.time}</td><td class="l">${esc(t.contract)}</td><td>${t.lots}</td><td>${t.entry.toFixed(2)}</td><td>${lvl(t.sl)}</td><td>${lvl(t.target)}</td><td>${t.exit.toFixed(2)}</td><td class="l">${esc(t.exit_reason)}</td><td class="l">${t.exit_time}</td><td class="${sgn(t.pnl)}">${rs(t.pnl)}</td></tr>`;
+function trades() {
+  const e = BT.engines.find(x => x.id === document.getElementById("f-eng").value);
+  const m = document.getElementById("f-month").value, r = document.getElementById("f-res").value;
+  const rows = e.trades.filter(t => (!m || t.date.startsWith(m)) && (!r || (r === "w" ? t.pnl > 0 : t.pnl <= 0))).slice().reverse();
+  document.getElementById("f-count").textContent = `${rows.length} trades · ${rs(rows.reduce((a, t) => a + t.pnl, 0))}`;
+  document.getElementById("trades").innerHTML = tradeHead + rows.map(tradeRow).join("");
+}
+
+async function loadLive() {
+  let L;
+  try { L = await (await fetch("/live.json")).json(); } catch (e) { return; }
+  if (!L.status) { document.getElementById("live-status").textContent = "The live engine hasn't written anything yet."; return; }
+  document.getElementById("live-status").innerHTML = `<b>${esc(L.status)}</b> · updated ${esc(L.updated)} IST${L.last_bar ? " · bars to " + L.last_bar : ""}`;
+  const today = Object.fromEntries((L.today || []).map(t => [t.id, t]));
+  document.getElementById("live-tiles").innerHTML = L.accounts.map((a, i) => {
+    const t = today[a.id];
+    return `<div class="tile"><div class="name"><span class="sw" style="background:var(${COLORS[i]})"></span>${esc(a.name)}</div>
+      <div class="big">${rs(a.capital)}</div><div class="rule">Paper account (started at ₹1,00,000)</div>
+      <div class="kv"><span>Today</span><span class="${sgn(t ? t.pnl : 0)}">${t ? rs(t.pnl) : "—"}</span><span>Trades today</span><span>${t ? t.trades.length : 0}</span></div></div>`;
+  }).join("");
+  const all = (L.today || []).flatMap(t => t.trades.map(x => ({...x, eng: t.name})));
+  document.getElementById("live-trades").innerHTML = all.length
+    ? `<tr><th class="l">Engine</th>${tradeHead.slice(4)}` + all.map(t => `<tr><td class="l">${esc(t.eng)}</td>` + tradeRow(t).slice(4)).join("")
+    : `<tr><td class="l">No trades today.</td></tr>`;
+  const names = Object.fromEntries(L.accounts.map(a => [a.id, a.name]));
+  document.getElementById("live-hist").innerHTML = (L.history || []).length
+    ? `<tr><th class="l">Date</th><th class="l">Engine</th><th>Trades</th><th>Day P&amp;L</th><th>Account</th></tr>` +
+      L.history.slice().reverse().map(h => `<tr><td class="l">${h.date}</td><td class="l">${esc(names[h.id] || h.id)}</td><td>${h.trades}</td><td class="${sgn(h.pnl)}">${rs(h.pnl)}</td><td>${rs(h.capital)}</td></tr>`).join("")
+    : `<tr><td class="l">No days booked yet: the first live day is booked after 15:30.</td></tr>`;
+}
+
+loadBT(); loadLive(); setInterval(loadLive, 30000);
+</script>
+</body>
+</html>
