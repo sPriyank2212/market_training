@@ -4,3 +4,5 @@ data/scrip_master.csv
 __pycache__/
 .pytest_cache/
 *.pyc
+exports/
+research/decode2/out/

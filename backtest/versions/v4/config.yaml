@@ -1,0 +1,93 @@
+version: v4
+gate:
+  th_trig:
+    NIFTY: 20
+    SENSEX: 60
+  th_exh:
+    NIFTY: 40
+    SENSEX: 130
+  rng_min: 0.15
+  rng_max: 0.85
+  midday_start: '12:00'
+  midday_end: '13:00'
+  max_consec_sl: 2
+  timeout_minutes: 60
+  day_brake: -7000
+  premium_band:
+    NIFTY:
+    - 120
+    - 215
+    SENSEX:
+    - 300
+    - 460
+flip_rule:
+  enabled: false
+  burst:
+    NIFTY: 30
+    SENSEX: 90
+  life_minutes: 30
+exits:
+  sl_pct: 0.15
+  t1_pct: 0.08
+  t2_pct: 0.25
+  flatten_time: '15:15'
+  intrabar_tiebreak: sl_first
+  t1_fraction: 0.5
+risk:
+  lot_size:
+    NIFTY: 65
+    SENSEX: 20
+  max_trades_per_day: 12
+sanity:
+  days:
+  - '2026-10-19'
+  - '2026-10-21'
+  gate_target: 13452
+  engine_raw_target: -788
+  tolerance: 250
+  compare_in_modes:
+  - engine_gate
+run:
+  start: '2026-10-19'
+  end: '2026-11-13'
+  scanner: engine_gate
+  engine_signals_csv: versions/v4/engine_signals.csv
+warmup:
+  nan_policy: fail
+mode: synth
+synth:
+  iv:
+    NIFTY: 0.13
+    SENSEX: 0.13
+  risk_free: 0.065
+  strike_step:
+    NIFTY: 50
+    SENSEX: 100
+  min_T_minutes: 1
+  itm_steps: 0
+  dynamic_itm: true
+  expiry_weekday:
+    NIFTY: 1
+    SENSEX: 3
+data:
+  cache_dir: data/cache
+  manual_dir: data/manual
+  scrip_master_url: https://images.dhan.co/api-data/api-scrip-master.csv
+  scrip_master_path: data/scrip_master.csv
+  interval_minutes: 5
+  fetch_from: 09:00
+  market_open: 09:15
+  market_close: '15:30'
+features:
+  m5_minutes: 5
+  m30_minutes: 30
+  trend_minutes: 60
+  signal_time: bar_start
+dhan:
+  base_url: https://api.dhan.co/v2
+  allowed_path_prefixes:
+  - /charts/
+  max_retries: 3
+  backoff_seconds: 1.5
+  timeout_seconds: 20
+entry_fill: signal_close

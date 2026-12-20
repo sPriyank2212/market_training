@@ -93,8 +93,50 @@ def test_synth_bar_range_is_ordered_for_ce_and_pe():
     assert pe.p_high.iloc[0] > pe.p_close.iloc[0]                 # PE premium peaks when spot is at the LOW
 
 
-def test_real_mode_failure_falls_back_to_synth_loudly(capsys):
+def test_real_mode_failure_falls_back_to_synth_loudly(capsys, monkeypatch):
+    def boom(*a, **k):
+        raise P.RealPremiumUnavailable("no data")
+    monkeypatch.setattr(P, "real_path", boom)
     cfg = {**CFG, "mode": "real"}
     c, _ = P.get_path(_flat_day(), 0, +1, "NIFTY", cfg)
     assert c.mode == "synth"
     assert "WARNING" in capsys.readouterr().out
+    assert cfg["_real_fallbacks"] == 1
+
+
+def test_real_path_stitches_fixed_strike_from_rolling_bars(monkeypatch):
+    """Rolling ATM+k bars -> one fixed contract; per-5-min p_close/high/low come from the real 1-min bars (no network)."""
+    feat = _flat_day(n=30)
+    day = feat["ts"].iloc[0].date()
+    t0 = feat["ts"].iloc[0]
+    mins = pd.date_range(t0, periods=150, freq="1min")
+    # k=0 series: strike 25000 for the first 75 minutes then 25050 (ATM rolled); k=-1 series carries strike 25000 afterwards
+    rows = []
+    for i, m in enumerate(mins):
+        if i < 75:
+            rows.append((m, 25000.0, 150.0 + i * 0.1))
+        else:
+            rows.append((m, 25000.0, 157.5 + (i - 75) * 0.1))          # same strike reached via another k later
+    bars = pd.DataFrame(rows, columns=["ts", "strike", "close"])
+    bars["open"], bars["high"], bars["low"] = bars.close, bars.close + 1, bars.close - 1
+    monkeypatch.setattr(P, "_day_option_bars", lambda cfg, index, d, side: bars)
+    cfg = {**CFG, "mode": "real"}
+    c, path = P.real_path(feat, 0, +1, "NIFTY", cfg)
+    assert c.mode == "real" and c.strike == 25000.0
+    assert len(path) == len(feat)
+    w = bars[(bars.ts >= feat["ts"].iloc[3]) & (bars.ts < feat["ts_close"].iloc[3])]
+    assert path["p_close"].iloc[3] == w.close.iloc[-1]
+    assert path["p_high"].iloc[3] == w.high.max() and path["p_low"].iloc[3] == w.low.min()
+    assert (path["p_high"] >= path["p_close"]).all() and (path["p_low"] <= path["p_close"]).all()
+
+
+def test_real_path_too_few_bars_is_unavailable(monkeypatch):
+    feat = _flat_day(n=30)
+    bars = pd.DataFrame({"ts": pd.date_range(feat["ts"].iloc[0], periods=5, freq="1min"), "strike": 25000.0, "close": 100.0,
+                         "open": 100.0, "high": 101.0, "low": 99.0})
+    monkeypatch.setattr(P, "_day_option_bars", lambda *a: bars)
+    try:
+        P.real_path(feat, 0, +1, "NIFTY", {**CFG, "mode": "real"})
+        assert False, "should raise"
+    except P.RealPremiumUnavailable:
+        pass
